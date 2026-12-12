@@ -95,10 +95,10 @@ podSecurityContext:
 resources:
   requests:
     cpu: 4
-    memory: 9Gi
+    memory: 11Gi
   limits:
     cpu: 4
-    memory: 9Gi
+    memory: 11Gi
 
 image:
   tag: java17
@@ -131,7 +131,7 @@ minecraftServer:
   onlineMode: true
   whitelist:
   enforceSecureProfile: true
-  memory: 6G
+  memory: 8G
   motd: "Prominence II Hasturian Era 4.1.8 JP"
   serviceType: ClusterIP
   rcon:
