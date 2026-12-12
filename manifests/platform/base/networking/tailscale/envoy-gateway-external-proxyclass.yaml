@@ -1,0 +1,18 @@
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: envoy-gateway-external
+spec:
+  statefulSet:
+    pod:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: chik4ge.me/node-tier
+                    operator: NotIn
+                    values:
+                      - small
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist

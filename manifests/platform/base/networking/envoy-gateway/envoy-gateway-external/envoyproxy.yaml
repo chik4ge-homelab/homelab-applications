@@ -12,3 +12,5 @@ spec:
         type: LoadBalancer
         loadBalancerClass: tailscale
         externalTrafficPolicy: Local
+        annotations:
+          tailscale.com/proxy-class: envoy-gateway-external
