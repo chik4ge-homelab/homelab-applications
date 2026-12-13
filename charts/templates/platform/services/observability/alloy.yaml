@@ -14,6 +14,14 @@ spec:
           controller:
             type: statefulset
             replicas: 3
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: alloy
+                    app.kubernetes.io/name: alloy
           alloy:
             clustering:
               enabled: true
