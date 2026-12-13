@@ -5,6 +5,8 @@ resources:
   - config-patches.yaml
   - pvc.yaml
   - pvc-prominence.yaml
+  - resourcepack-httproute.yaml
+  - resourcepack-service.yaml
   - sftp.yaml
   - whitelist.yaml
   - tcproute.yaml
