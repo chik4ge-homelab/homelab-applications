@@ -13,8 +13,6 @@ spec:
         releaseName: grafana-mcp
         valuesObject:
           replicas: 1
-          image:
-            tag: "0.17.0"
           grafana:
             url: http://grafana.grafana.svc.cluster.local
             apiKeySecret:
