@@ -50,6 +50,8 @@ initContainers:
           mkdir -p /data/.state
           touch "$curseforge_marker"
         fi
+        chown 1000:2000 /data/mods
+        chmod 2775 /data/mods
 
         staged_quests=/data/.staging/prominence-ja-v4.1.12/ftbquests/quests
         installed_quests=/data/config/ftbquests/quests
