@@ -19,6 +19,7 @@ spec:
       labels:
         app.kubernetes.io/name: llm-gateway
     spec:
+      priorityClassName: gpu-priority
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

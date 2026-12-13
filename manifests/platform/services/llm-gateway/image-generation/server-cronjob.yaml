@@ -25,6 +25,7 @@ spec:
             app.kubernetes.io/name: image-generation-server
             app.kubernetes.io/part-of: image-generation
         spec:
+          priorityClassName: gpu-priority
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
