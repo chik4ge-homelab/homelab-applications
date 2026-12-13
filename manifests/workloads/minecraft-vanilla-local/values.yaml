@@ -36,16 +36,42 @@ initContainers:
           touch "$backup_dir/backup-complete"
         fi
 
-        quests_marker=/data/.state/prominence-ja-v4.1.12-quests-installed
-        if [ ! -e "$quests_marker" ]; then
-          staged_quests=/data/.staging/prominence-ja-v4.1.12/ftbquests/quests
-          test -d "$staged_quests"
+        curseforge_backup=/data/backups/prominence-v4.1.12-modrinth-mods
+        curseforge_marker=/data/.state/prominence-ja-v4.1.12-curseforge-mods-reset
+        if [ ! -e "$curseforge_marker" ]; then
+          rm -rf "$curseforge_backup"
+          mkdir -p "$curseforge_backup"
+          cp -a /data/mods "$curseforge_backup/mods"
+          cp -a /data/.modrinth-modpack-manifest.json "$curseforge_backup/" 2>/dev/null || true
+          cp -a /data/.install-modrinth.env "$curseforge_backup/" 2>/dev/null || true
+          touch "$curseforge_backup/backup-complete"
+          rm -rf /data/mods
+          mkdir -p /data/mods
+          mkdir -p /data/.state
+          touch "$curseforge_marker"
+        fi
+
+        staged_quests=/data/.staging/prominence-ja-v4.1.12/ftbquests/quests
+        installed_quests=/data/config/ftbquests/quests
+        test -d "$staged_quests"
+        staged_quest_count=$(find "$staged_quests" -type f -name '*.snbt' | wc -l | tr -d ' ')
+        test "$staged_quest_count" -gt 0
+        quest_tree_hash() {
+          (
+            cd "$1"
+            find . -type f -name '*.snbt' -print | LC_ALL=C sort |
+              while IFS= read -r quest_file; do sha256sum "$quest_file"; done |
+              sha256sum | awk '{print $1}'
+          )
+        }
+        mkdir -p "$installed_quests"
+        installed_quest_hash=$(quest_tree_hash "$installed_quests")
+        staged_quest_hash=$(quest_tree_hash "$staged_quests")
+        if [ "$installed_quest_hash" != "$staged_quest_hash" ]; then
           rm -rf /data/config/ftbquests/quests
           mkdir -p /data/config/ftbquests
           cp -a "$staged_quests" /data/config/ftbquests/quests
           chown -R 1000:2000 /data/config/ftbquests/quests
-          mkdir -p /data/.state
-          touch "$quests_marker"
         fi
 
         mkdir -p /sftp-home/upload/.ssh/keys
@@ -182,7 +208,7 @@ minecraftServer:
   eula: TRUE
   version: "1.20.1"
   worldSaveName: world-v4.1.8
-  type: MODRINTH
+  type: AUTO_CURSEFORGE
   difficulty: hard
   onlineMode: true
   whitelist:
@@ -210,15 +236,11 @@ extraEnv:
       secretKeyRef:
         name: minecraft-vanilla-local-common-secret
         key: whitelist
-  MODRINTH_MODPACK: https://cdn.modrinth.com/data/EGs3lC8D/versions/bKDkeZt4/Prominence%E2%84%A2%20II%20Hasturian%20Era%20v4.1.12.mrpack
-  MODRINTH_FORCE_INCLUDE_FILES: athena
-  MODRINTH_FORCE_SYNCHRONIZE: "true"
-  MODRINTH_OVERRIDES_EXCLUSIONS: config/ftbquests/quests/**
-  MODS: |
-    https://maven.ftb.dev/releases/dev/ftb/mods/ftb-library-fabric/2001.2.12/ftb-library-fabric-2001.2.12.jar
-    https://maven.ftb.dev/releases/dev/ftb/mods/ftb-quests-fabric/2001.4.18/ftb-quests-fabric-2001.4.18.jar
-    https://maven.ftb.dev/releases/dev/ftb/mods/ftb-teams-fabric/2001.3.2/ftb-teams-fabric-2001.3.2.jar
-    https://maven.ftb.dev/releases/dev/ftb/mods/ftb-xmod-compat-fabric/2.1.3/ftb-xmod-compat-fabric-2.1.3.jar
+  CF_SLUG: prominence-2-hasturian-era
+  CF_FILE_ID: "10170286"
+  CF_FORCE_INCLUDE_MODS: athena
+  CF_FORCE_SYNCHRONIZE: "false"
+  CF_OVERRIDES_EXCLUSIONS: config/ftbquests/quests/**
   OVERRIDE_ICON: "true"
   PATCH_DEFINITIONS: /config-patches/connectivity.json
 
