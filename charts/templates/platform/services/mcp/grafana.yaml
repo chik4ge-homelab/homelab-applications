@@ -36,10 +36,6 @@ spec:
           route:
             main:
               enabled: false
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: mcp-http
           livenessProbe:
             httpGet:
               path: /healthz
