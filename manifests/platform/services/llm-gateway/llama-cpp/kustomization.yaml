@@ -8,7 +8,3 @@ resources:
   - qwen4-strata-pvc.yaml
   - service.yaml
   - networkpolicy.yaml
-configMapGenerator:
-  - name: qwen4-strata-profile
-    files:
-      - qwen4-strata-profile.json

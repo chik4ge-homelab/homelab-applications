@@ -38,29 +38,34 @@ spec:
           effect: PreferNoSchedule
       containers:
         - name: strata
-          image: python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+          image: ghcr.io/niko1221/strata:0.2.32-cuda13
           imagePullPolicy: IfNotPresent
-          command: ["/data/runtime/control/bin/strata"]
-          args:
-            - serve
-            - --profile
-            - /config/qwen4-strata-profile.json
-            - --host
-            - 0.0.0.0
-            - --port
-            - "8000"
-            - --parallel
-            - "1"
-            - --offline
           env:
-            - name: LD_LIBRARY_PATH
-              value: /data/runtime/q4lite
-            - name: PYTHONDONTWRITEBYTECODE
+            - name: FAMILY
+              value: qwen4-35b-a3b
+            - name: MODEL
+              value: GSQ-RCO-IQ3_XXS
+            - name: PORT
+              value: "8000"
+            - name: CONTEXT
+              value: 128k
+            - name: PARALLEL
               value: "1"
-            - name: HOME
-              value: /tmp
-            - name: XDG_STATE_HOME
-              value: /tmp/strata-state
+            - name: GPU
+              value: "0"
+            - name: KV
+              value: k8v4
+            - name: VISION
+              value: cpu
+            - name: DRAFTING
+              value: mtp
+            - name: STRATA_SET
+              value: "ple-io=mmap prefill=4096 vram-reserve-mib=512 conversation-cache-mib=2048"
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-gateway-api-key
+                  key: api-key
           ports:
             - name: strata-http
               containerPort: 8000
@@ -81,36 +86,26 @@ spec:
           volumeMounts:
             - name: model
               mountPath: /data
-              readOnly: true
-            - name: profile
-              mountPath: /config
-              readOnly: true
           startupProbe:
             exec:
-              command:
-                - python
-                - -c
-                - "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5))['loaded']"
+              command: ["/opt/strata/healthcheck.sh"]
             periodSeconds: 10
-            failureThreshold: 180
+            timeoutSeconds: 8
+            failureThreshold: 720
           readinessProbe:
             exec:
-              command:
-                - python
-                - -c
-                - "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5))['loaded']"
+              command: ["/opt/strata/healthcheck.sh"]
             periodSeconds: 10
+            timeoutSeconds: 8
             failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /health
               port: strata-http
             periodSeconds: 30
+            timeoutSeconds: 5
             failureThreshold: 6
       volumes:
         - name: model
           persistentVolumeClaim:
-            claimName: qwen4-strata-cache
-        - name: profile
-          configMap:
-            name: qwen4-strata-profile
+            claimName: qwen4-strata-online-cache
