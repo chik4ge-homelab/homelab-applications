@@ -1,0 +1,28 @@
+# This manifest is auto-generated. Do not edit.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app: strimzi
+    role: alert-rules
+  name: extra-metrics
+spec:
+  groups:
+    - name: extra-metrics
+      rules:
+        - alert: ExtraMetricsStale
+          annotations:
+            description: Extra Metrics in namespace {{ $labels.namespace }} for Kafka cluster {{ $labels.strimzi_io_cluster }} has not collected metrics successfully for {{ $value | humanizeDuration }}
+            summary: Extra Metrics are stale
+          expr: time() - sova_last_successful_collection_timestamp_seconds > 300
+          for: 1m
+          labels:
+            severity: warning
+        - alert: ExtraMetricsCollectionFailing
+          annotations:
+            description: Extra Metrics in namespace {{ $labels.namespace }} for Kafka cluster {{ $labels.strimzi_io_cluster }} failed {{ $value }} collection cycles in the last 10 minutes
+            summary: Extra Metrics collection is failing
+          expr: increase(sova_collection_failures_total[10m]) > 2
+          for: 5m
+          labels:
+            severity: warning
