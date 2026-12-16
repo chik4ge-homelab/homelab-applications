@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: qwen4-strata-cache
+  name: qwen4-strata-online-cache
   labels:
     app.kubernetes.io/name: llm-gateway
 spec:
@@ -10,4 +10,4 @@ spec:
   storageClassName: ceph-rbd
   resources:
     requests:
-      storage: 50Gi
+      storage: 100Gi
