@@ -7,7 +7,7 @@ import urllib.request
 
 
 UPSTREAM_MODELS_URL = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1/models"
-EXPECTED_MODEL_ID = "qwen4-35b-a3b-ud-q4_k_m"
+EXPECTED_MODEL_ID = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
 UPSTREAM_API_BASE = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1"
 JULIA_API_BASE = "http://julia-systemone-api.llm-gateway.svc.cluster.local:8080/v1"
 JULIA_API_KEY_PLACEHOLDER = "systemone-only-no-chat-endpoint"
@@ -21,7 +21,10 @@ MAX_INPUT_TOKENS = CONTEXT_WINDOW - MAX_OUTPUT_TOKENS
 
 
 def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) -> list[str]:
-    request = urllib.request.Request(UPSTREAM_MODELS_URL)
+    request = urllib.request.Request(
+        UPSTREAM_MODELS_URL,
+        headers={"Authorization": f"Bearer {os.environ['STRATA_API_KEY']}"},
+    )
     deadline = time.monotonic() + timeout_seconds
 
     while time.monotonic() < deadline:
@@ -34,7 +37,7 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
             ]
             if EXPECTED_MODEL_ID in model_ids:
-                return list(dict.fromkeys(model_ids))
+                return [EXPECTED_MODEL_ID]
         except (OSError, ValueError, urllib.error.URLError):
             pass
         time.sleep(3)
@@ -55,7 +58,7 @@ def build_config(model_ids: list[str]) -> dict:
             "litellm_params": {
                 "model": f"openai/{model_id}",
                 "api_base": UPSTREAM_API_BASE,
-                "api_key": "llama-cpp-no-auth",
+                "api_key": "os.environ/STRATA_API_KEY",
             },
             "model_info": {
                 "mode": "chat",
