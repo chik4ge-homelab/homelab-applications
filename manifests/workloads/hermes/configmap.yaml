@@ -40,8 +40,8 @@ data:
           },
           "models": [
             {
-              "id": "qwen4-35b-a3b-ud-q4_k_m",
-              "name": "Qwen4 35B A3B UD Q4_K_M via Strata",
+              "id": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+              "name": "Qwen4 35B A3B GSQ-RCO IQ3_XXS via Strata",
               "reasoning": false,
               "input": ["text", "image"],
               "contextWindow": 131072,
