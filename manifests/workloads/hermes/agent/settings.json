@@ -1,6 +1,6 @@
 {
   "defaultProvider": "local-llama",
-  "defaultModel": "ornith-1.5-9b-ad-q4_k-iq4_xs",
+  "defaultModel": "qwen4-35b-a3b-ud-q4_k_m",
   "defaultThinkingLevel": "off",
   "quietStartup": true,
   "defaultProjectTrust": "never",

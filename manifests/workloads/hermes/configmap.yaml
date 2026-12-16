@@ -40,8 +40,8 @@ data:
           },
           "models": [
             {
-              "id": "ornith-1.5-9b-ad-q4_k-iq4_xs",
-              "name": "Ornith 1.5 9B AtomicChat AD-Q4_K-IQ4_XS via local llama.cpp",
+              "id": "qwen4-35b-a3b-ud-q4_k_m",
+              "name": "Qwen4 35B A3B UD Q4_K_M via Strata",
               "reasoning": false,
               "input": ["text", "image"],
               "contextWindow": 131072,

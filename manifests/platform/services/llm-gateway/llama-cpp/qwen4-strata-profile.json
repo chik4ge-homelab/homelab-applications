@@ -1,0 +1,52 @@
+{
+  "exe": "/data/runtime/q4lite/strata",
+  "tokenizer": "/data/pack/tokenizer",
+  "model_name": "qwen4-35b-a3b-ud-q4_k_m",
+  "arch": "qwen4exp_q4_lite",
+  "backend": "cuda",
+  "gpu": [
+    0
+  ],
+  "effort": "off",
+  "thinking": "off",
+  "ui_thinking_written": "off",
+  "args": [
+    "--pack",
+    "/data/pack",
+    "--native",
+    "/data/models/qwen4-35b-a3b-trunk40.gguf",
+    "--native-dense-gguf",
+    "/data/models/qwen4-35b-a3b-trunk40.gguf",
+    "--ple-gguf",
+    "/data/models/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "--expert-profile",
+    "/data/models/expert-profile.bin",
+    "--ple-io",
+    "direct",
+    "--expert-cache",
+    "auto",
+    "--kv-grow",
+    "--prefill",
+    "1024",
+    "--max-context",
+    "131072",
+    "--kv",
+    "int8",
+    "--spec",
+    "2",
+    "--conversation-cache-mib",
+    "2048",
+    "--vram-reserve-mib",
+    "768",
+    "--vision"
+  ],
+  "vision": {
+    "exe": "/data/runtime/q4lite/strata-vision",
+    "mmproj": "/data/models/mmproj-BF16.gguf",
+    "model": "/data/models/qwen4-35b-a3b-trunk40.gguf",
+    "gpu": false,
+    "max_tokens": 1024
+  },
+  "drafting": "off",
+  "mtp": false
+}

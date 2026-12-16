@@ -7,6 +7,7 @@ import urllib.request
 
 
 UPSTREAM_MODELS_URL = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1/models"
+EXPECTED_MODEL_ID = "qwen4-35b-a3b-ud-q4_k_m"
 UPSTREAM_API_BASE = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1"
 JULIA_API_BASE = "http://julia-systemone-api.llm-gateway.svc.cluster.local:8080/v1"
 JULIA_API_KEY_PLACEHOLDER = "systemone-only-no-chat-endpoint"
@@ -32,7 +33,7 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
                 for item in payload.get("data", [])
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
             ]
-            if model_ids:
+            if EXPECTED_MODEL_ID in model_ids:
                 return list(dict.fromkeys(model_ids))
         except (OSError, ValueError, urllib.error.URLError):
             pass
@@ -40,7 +41,7 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
 
     if allow_empty:
         print(
-            "llama-cpp model discovery timed out; continuing with statically configured models",
+            "Qwen4 model discovery timed out; continuing with the configured model",
             file=sys.stderr,
         )
         return []

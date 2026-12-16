@@ -15,10 +15,10 @@ spec:
     metadata:
       annotations:
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
-        homelab.chik4ge.me/secret-generation: "3"
       labels:
         app.kubernetes.io/name: llm-gateway
     spec:
+      terminationGracePeriodSeconds: 120
       priorityClassName: gpu-priority
       affinity:
         nodeAffinity:
@@ -36,150 +36,81 @@ spec:
           operator: Equal
           value: "true"
           effect: PreferNoSchedule
-      initContainers:
-      - name: prepare-model-cache
-        image: python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
-        imagePullPolicy: IfNotPresent
-        command:
-        - sh
-        - -c
-        args:
-        - |
-          set -eu
-          python -m pip install --no-cache-dir 'huggingface_hub==0.36.2'
-          exec python /config/cache.py /config/ornith.json
-        env:
-        - name: HF_HUB_DISABLE_XET
-          value: "1"
-        - name: MODEL_CACHE_ROOT
-          value: /cache
-        resources:
-          requests:
-            cpu: 250m
-            memory: 256Mi
-          limits:
-            memory: 512Mi
-        securityContext:
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop:
-            - ALL
-        volumeMounts:
-        - name: llama-cpp-cache
-          mountPath: /cache
-        - name: model-cache-config
-          mountPath: /config
-          readOnly: true
       containers:
-      - name: llama-cpp
-        image: ghcr.io/ggml-org/llama.cpp:server-cuda
-        imagePullPolicy: Always
-        args:
-        - -m
-        - /root/.cache/huggingface/Ornith-1.5-9B-AD-Q4_K-IQ4_XS.gguf
-        - --mmproj
-        - /root/.cache/huggingface/Ornith-1.5-9B.mmproj-q8_0.gguf
-        - --image-min-tokens
-        - "1024"
-        - --image-max-tokens
-        - "1024"
-        - --alias
-        - ornith-1.5-9b-ad-q4_k-iq4_xs
-        - --chat-template-file
-        - /etc/llama/chat_template.jinja
-        - --reasoning
-        - "on"
-
-        - --host
-        - 0.0.0.0
-        - --port
-        - "8000"
-
-        - -c
-        - "131072"
-
-        - --fit
-        - off
-
-        - -ngl
-        - all
-
-        - --flash-attn
-        - "on"
-
-        - -ctk
-        - q4_0
-        - -ctv
-        - q4_0
-
-        - -t
-        - "8"
-
-        - -b
-        - "512"
-        - -ub
-        - "256"
-
-        - -np
-        - "1"
-
-        - -n
-        - "-1"
-
-        - --repeat-penalty
-        - "1.15"
-
-        - --cache-ram
-        - "2048"
-        - --ctx-checkpoints
-        - "2"
-
-        ports:
-        - name: llama-http
-          containerPort: 8000
-
-        env:
-        - name: HF_HOME
-          value: /root/.cache/huggingface
-
-        resources:
-          requests:
-            cpu: "2"
-            memory: 6.25Gi
-            nvidia.com/gpu: "1"
-          limits:
-            memory: 10Gi
-            nvidia.com/gpu: "1"
-
-        volumeMounts:
-        - name: llama-cpp-cache
-          mountPath: /root/.cache/huggingface
-        - name: llama-cpp-chat-template
-          mountPath: /etc/llama
-          readOnly: true
-
-        readinessProbe:
-          httpGet:
-            path: /health
-            port: llama-http
-          initialDelaySeconds: 10
-          periodSeconds: 10
-          failureThreshold: 18
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: llama-http
-          initialDelaySeconds: 60
-          periodSeconds: 30
-          failureThreshold: 6
-
+        - name: strata
+          image: python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+          imagePullPolicy: IfNotPresent
+          command: ["/data/runtime/control/bin/strata"]
+          args:
+            - serve
+            - --profile
+            - /config/qwen4-strata-profile.json
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            - --parallel
+            - "1"
+            - --offline
+          env:
+            - name: LD_LIBRARY_PATH
+              value: /data/runtime/q4lite
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: HOME
+              value: /tmp
+            - name: XDG_STATE_HOME
+              value: /tmp/strata-state
+          ports:
+            - name: strata-http
+              containerPort: 8000
+          resources:
+            requests:
+              cpu: "2"
+              memory: 39168Mi
+              nvidia.com/gpu: "1"
+            limits:
+              memory: 39168Mi
+              nvidia.com/gpu: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: model
+              mountPath: /data
+              readOnly: true
+            - name: profile
+              mountPath: /config
+              readOnly: true
+          startupProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5))['loaded']"
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5))['loaded']"
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: strata-http
+            periodSeconds: 30
+            failureThreshold: 6
       volumes:
-      - name: llama-cpp-cache
-        persistentVolumeClaim:
-          claimName: llama-cpp-cache
-      - name: model-cache-config
-        configMap:
-          name: llm-gateway-model-cache
-      - name: llama-cpp-chat-template
-        configMap:
-          name: llama-cpp-chat-template
+        - name: model
+          persistentVolumeClaim:
+            claimName: qwen4-strata-cache
+        - name: profile
+          configMap:
+            name: qwen4-strata-profile
