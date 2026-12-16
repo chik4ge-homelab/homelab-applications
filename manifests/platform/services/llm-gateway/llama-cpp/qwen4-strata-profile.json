@@ -2,6 +2,12 @@
   "exe": "/data/runtime/q4lite/strata",
   "tokenizer": "/data/pack/tokenizer",
   "model_name": "qwen4-35b-a3b-ud-q4_k_m",
+  "allowed_hosts": [
+    "llama-cpp-api",
+    "llama-cpp-api.llm-gateway",
+    "llama-cpp-api.llm-gateway.svc",
+    "llama-cpp-api.llm-gateway.svc.cluster.local"
+  ],
   "arch": "qwen4exp_q4_lite",
   "backend": "cuda",
   "gpu": [
