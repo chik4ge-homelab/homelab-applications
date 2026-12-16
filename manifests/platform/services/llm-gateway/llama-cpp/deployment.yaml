@@ -48,17 +48,17 @@ spec:
             - name: PORT
               value: "8000"
             - name: CONTEXT
-              value: 128k
+              value: 256k
             - name: PARALLEL
               value: "1"
             - name: GPU
               value: "0"
             - name: KV
-              value: k8v4
+              value: q4_0
             - name: VISION
               value: cpu
             - name: DRAFTING
-              value: mtp
+              value: dflash2
             - name: STRATA_SET
               value: "ple-io=mmap prefill=4096 vram-reserve-mib=512 conversation-cache-mib=2048"
             - name: API_KEY

@@ -15,7 +15,7 @@ EMBEDDING_API_BASE = "http://embeddinggemma-api.llm-gateway.svc.cluster.local:80
 EMBEDDING_API_KEY_PLACEHOLDER = "embeddinggemma-no-auth"
 EMBEDDING_PASS_THROUGH_PATH = "/v1/embeddinggemma/embeddings"
 CONFIG_PATH = os.environ.get("LITELLM_CONFIG_PATH", "/runtime/config.yaml")
-CONTEXT_WINDOW = 131072
+CONTEXT_WINDOW = 262144
 MAX_OUTPUT_TOKENS = 8192
 MAX_INPUT_TOKENS = CONTEXT_WINDOW - MAX_OUTPUT_TOKENS
 
