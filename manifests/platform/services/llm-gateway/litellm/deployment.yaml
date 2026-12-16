@@ -34,6 +34,11 @@ spec:
             - python
             - /scripts/prepare_config.py
           env:
+            - name: STRATA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-gateway-api-key
+                  key: api-key
             - name: LITELLM_CONFIG_PATH
               value: /runtime/config.yaml
           resources:
@@ -71,6 +76,11 @@ spec:
               containerPort: 4000
               protocol: TCP
           env:
+            - name: STRATA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-gateway-api-key
+                  key: api-key
             - name: LITELLM_MASTER_KEY
               valueFrom:
                 secretKeyRef:
