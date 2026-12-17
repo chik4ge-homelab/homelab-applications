@@ -9,7 +9,7 @@ reclaim policy to ensure its data is removed. The NAS source is not touched.
 
 See [Strata Docker documentation](https://github.com/Niko1221/Strata/blob/v0.2.32/docs/DOCKER.md).
 
-Configuration: 256K context, one slot, CPU vision, Q4_0 KV cache,
+Configuration: 256K context, one slot, CPU vision, INT8 KV cache,
 DFlash2 drafting, direct PLE, 4096 prefill, 512 MiB VRAM reserve, 2048 MiB
 conversation cache. These are experimental settings for the 8 GB GPU;
 inspect effective engine arguments, memory use, and throughput after startup.
