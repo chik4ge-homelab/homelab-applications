@@ -60,7 +60,7 @@ spec:
             - name: DRAFTING
               value: dflash2
             - name: STRATA_SET
-              value: "ple-io=mmap prefill=4096 vram-reserve-mib=512 conversation-cache-mib=2048"
+              value: "ple-io=direct prefill=4096 vram-reserve-mib=512 conversation-cache-mib=2048"
             - name: API_KEY
               valueFrom:
                 secretKeyRef:
