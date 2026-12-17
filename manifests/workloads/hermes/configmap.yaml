@@ -45,7 +45,7 @@ data:
               "reasoning": false,
               "input": ["text", "image"],
               "contextWindow": 262144,
-              "maxTokens": 8192,
+              "maxTokens": 65536,
               "cost": {
                 "input": 0,
                 "output": 0,
