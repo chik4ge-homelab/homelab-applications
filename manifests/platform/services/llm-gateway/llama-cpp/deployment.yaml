@@ -54,7 +54,7 @@ spec:
             - name: GPU
               value: "0"
             - name: KV
-              value: q4_0
+              value: int8
             - name: VISION
               value: cpu
             - name: DRAFTING
