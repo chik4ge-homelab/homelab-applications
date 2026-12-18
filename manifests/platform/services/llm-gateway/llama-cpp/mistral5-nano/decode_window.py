@@ -32,6 +32,27 @@ def configure_mtp_depth():
     SpecDecoder.block = limited
 
 
+def bound_graphs(target, position, draft=None):
+    # Large attention windows leave too little room for CUDA graph pools.
+    limit = int(os.environ.get("M5_GRAPH_MAX_POSITION", "32768"))
+    if limit < 1:
+        raise ValueError("M5_GRAPH_MAX_POSITION must be positive")
+    if position < limit:
+        return
+    clear_draft = draft is not None and draft.graph is not None
+    if not target.capture and not clear_draft:
+        return
+    torch.cuda.synchronize(target.model.device)
+    target.capture = False
+    target.graphs.clear()
+    if clear_draft:
+        draft.graph = None
+        for name in ("x", "h", "output"):
+            if hasattr(draft, name):
+                delattr(draft, name)
+    torch.cuda.empty_cache()
+
+
 def install_decode_window():
     if os.environ.get("M5_DECODE_WINDOW", "1") == "0":
         return
@@ -62,6 +83,7 @@ def install_decode_window():
         return capacity > 2048 and position + 4 <= 2048
 
     def target_forward(self, ids):
+        bound_graphs(self, self.state.position)
         bucket = context_bucket(self.state.position, self.capacity)
         if self.state.visible is not None:
             bucket = max(bucket, self.state.visible)
@@ -76,6 +98,7 @@ def install_decode_window():
             self.state._m5_index_prefix = False
 
     def step(self, token, hidden):
+        bound_graphs(self.target, self.state.position, self)
         bucket = context_bucket(self.state.position, self.target.capacity)
         if self.state.visible is not None:
             bucket = max(bucket, self.state.visible)

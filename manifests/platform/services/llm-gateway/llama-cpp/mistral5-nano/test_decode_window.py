@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from decode_window import context_bucket, install_decode_window
+from decode_window import bound_graphs, context_bucket, install_decode_window
 
 
 class DecodeWindowTests(unittest.TestCase):
@@ -12,6 +12,21 @@ class DecodeWindowTests(unittest.TestCase):
         self.assertEqual(context_bucket(4093, 262144), 8192)
         self.assertEqual(context_bucket(262143, 262144), 262144)
         self.assertEqual(context_bucket(60, 64), 64)
+
+    def test_long_context_releases_graphs(self):
+        target = SimpleNamespace(capture=True, model=SimpleNamespace(device="cuda"), graphs={1: object()})
+        draft = SimpleNamespace(graph=object(), x=object(), h=object(), output=object())
+        with (patch.dict("os.environ", {"M5_GRAPH_MAX_POSITION": "32768"}),
+              patch("torch.cuda.synchronize") as sync, patch("torch.cuda.empty_cache") as empty):
+            bound_graphs(target, 32767, draft)
+            self.assertTrue(target.capture)
+            bound_graphs(target, 32768, draft)
+            self.assertFalse(target.capture)
+            self.assertFalse(target.graphs)
+            self.assertIsNone(draft.graph)
+            self.assertFalse(hasattr(draft, "output"))
+            sync.assert_called_once_with("cuda")
+            empty.assert_called_once()
 
     def test_graph_invalidation_and_draft_alignment(self):
         from runtime_cuda.mistral5.cuda_graph import FastDecodeEngine
