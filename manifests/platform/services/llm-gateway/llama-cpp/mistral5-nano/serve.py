@@ -1,6 +1,7 @@
 """Run the pinned LookAtMyQuant CUDA runtime with a bounded expert cache."""
 
 import os
+import time
 
 import torch
 import runtime_cuda.mistral5.model as nano_model
@@ -10,6 +11,64 @@ from kv import install_compact_kv
 from streaming import install_bulk_streaming
 from tools import install_tool_support
 from vision import install_lazy_vision
+
+
+def log_long_prefill():
+    spans = nano_model.prompt_spans
+
+    def tracked(ids, start=0, chunk_size=512):
+        last, since = start, time.monotonic()
+        for begin, end in spans(ids, start, chunk_size):
+            yield begin, end
+            if len(ids) >= 16384 and (end - last >= 16384 or end == len(ids)):
+                print(f"prefill {end}/{len(ids)} tokens, {time.monotonic() - since:.1f}s", flush=True)
+                last, since = end, time.monotonic()
+
+    nano_model.prompt_spans = tracked
+
+
+def bound_prefill():
+    prefill = nano_model.M5RuntimeCUDA.prefill_prompt
+    long_chunk = int(os.environ.get("M5_LONG_PREFILL_CHUNK", "1024"))
+    if long_chunk < 1:
+        raise ValueError("M5_LONG_PREFILL_CHUNK must be positive")
+
+    def bounded(self, prompt, engine, *, chunk_size=512, **kwargs):
+        # Larger KV allocations leave less space for prefill activations.
+        if engine.capacity > 65536:
+            chunk_size = min(chunk_size, long_chunk)
+        while True:
+            try:
+                return prefill(self, prompt, engine, chunk_size=chunk_size, **kwargs)
+            except torch.OutOfMemoryError:
+                if chunk_size <= 128:
+                    raise
+                chunk_size = max(128, chunk_size // 2)
+                print(f"prefill memory limit, retrying with {chunk_size} tokens", flush=True)
+            engine.state = None
+            if draft := kwargs.get("draft"):
+                draft.state = type(draft.state)(1, engine.capacity, self.device)
+            torch.cuda.empty_cache()
+
+    nano_model.M5RuntimeCUDA.prefill_prompt = bounded
+
+
+def log_generation_stats():
+    generate = nano_model.M5RuntimeCUDA.generate
+
+    def measured(self, *args, **kwargs):
+        previous = getattr(self, "stats", None)
+        try:
+            yield from generate(self, *args, **kwargs)
+        finally:
+            stats = getattr(self, "stats", None)
+            if stats is not None and stats is not previous and stats.prefill_seconds:
+                prefill = stats.prompt_tokens / stats.prefill_seconds
+                decode = stats.generated / stats.decode_seconds if stats.decode_seconds else 0
+                print(f"generation prefill={prefill:.1f}tok/s decode={decode:.1f}tok/s "
+                      f"tokens={stats.generated} accepted={stats.accepted}/{stats.proposed}", flush=True)
+
+    nano_model.M5RuntimeCUDA.generate = measured
 
 
 def configure_cache():
@@ -31,7 +90,14 @@ def configure_cache():
             cache.cold[key] = data
 
     packed.ExpertCache.seed = seed_pageable
-    install_bulk_streaming()
+    if os.environ.get("M5_FAST_OPS") == "1":
+        from fast_ops import install_fast_ops
+        install_fast_ops()
+    dma = None
+    if os.environ.get("M5_DIRECT_DMA") == "1":
+        from dma import HostDMA
+        dma = HostDMA()
+    install_bulk_streaming(dma)
     original = nano_model.M5PackedRuntime
 
     def bounded_runtime(*args, **kwargs):
@@ -42,6 +108,9 @@ def configure_cache():
 
 if __name__ == "__main__":
     configure_cache()
+    log_long_prefill()
+    bound_prefill()
+    log_generation_stats()
     install_compact_kv()
     install_tool_support()
     args = [
@@ -55,8 +124,11 @@ if __name__ == "__main__":
         "--reasoning-effort", "low",
         "--prefill-chunk", os.environ.get("M5_PREFILL_CHUNK", "128"),
         "--prompt-cache", "0",
-        "--no-mtp",
     ]
+    if mtp_path := os.environ.get("M5_MTP_PATH"):
+        args += ["--drafter", mtp_path, "--mtp-variant", "mtp_rtr2"]
+    else:
+        args.append("--no-mtp")
     if vision_path := os.environ.get("M5_VISION_PATH"):
         install_lazy_vision()
         args += ["--vision", vision_path, "--vision-mode", "cpu"]

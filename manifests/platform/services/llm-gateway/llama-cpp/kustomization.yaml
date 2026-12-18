@@ -10,6 +10,7 @@ resources:
   - mistral5-nano-cache-job.yaml
   - mistral5-nano-vision-cache-job.yaml
   - mistral5-nano-mtp-cache-job.yaml
+  - mistral5-nano-benchmark-job.yaml
   - mistral5-nano-preflight-job.yaml
   - service.yaml
   - networkpolicy.yaml
@@ -23,6 +24,9 @@ configMapGenerator:
       - mistral5-nano/tools.py
       - mistral5-nano/kv.py
       - mistral5-nano/streaming.py
+      - mistral5-nano/fast_ops.py
+      - mistral5-nano/dma.py
+      - mistral5-nano/benchmark.py
       - mistral5-nano/vision.py
       - mistral5-nano/requirements.txt
   - name: mistral5-nano-vision-cache
