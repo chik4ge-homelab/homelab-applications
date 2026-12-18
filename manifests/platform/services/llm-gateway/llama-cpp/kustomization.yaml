@@ -13,7 +13,6 @@ resources:
   - mistral5-nano-vision-cache-job.yaml
   - mistral5-nano-mtp-cache-job.yaml
   - mistral5-nano-preflight-job.yaml
-  - mistral5-nano-gpu-benchmark-job.yaml
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
