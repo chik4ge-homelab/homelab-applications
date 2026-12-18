@@ -9,7 +9,6 @@ import runtime_cuda.mistral5.packed_runtime as packed
 from runtime_cuda.server import main
 from decode_window import configure_mtp_depth
 from kv import install_compact_kv
-from prefill_ops import install_grouped_prefill
 from streaming import install_bulk_streaming
 from tools import install_tool_support
 from vision import install_lazy_vision
@@ -31,6 +30,11 @@ def log_long_prefill():
 
 def bound_prefill():
     prefill = nano_model.M5RuntimeCUDA.prefill_prompt
+    window = nano_model.prefill_window
+    if os.environ.get("M5_BOUNDED_WINDOW") == "1":
+        # The upstream window stays at 2048 even when the mixer chunk shrinks.
+        # Bound the whole model window so an OOM retry actually reduces it.
+        nano_model.prefill_window = lambda chunk: min(window(chunk), chunk)
     long_chunk = int(os.environ.get("M5_LONG_PREFILL_CHUNK", "1024"))
     if long_chunk < 1:
         raise ValueError("M5_LONG_PREFILL_CHUNK must be positive")
@@ -106,7 +110,6 @@ def configure_cache():
     if os.environ.get("M5_FAST_OPS") == "1":
         from fast_ops import install_fast_ops
         install_fast_ops()
-    install_grouped_prefill()
     dma = None
     if os.environ.get("M5_DIRECT_DMA") == "1":
         from dma import HostDMA

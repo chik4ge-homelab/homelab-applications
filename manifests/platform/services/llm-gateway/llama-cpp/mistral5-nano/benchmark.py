@@ -99,7 +99,7 @@ def main():
         else:
             raise TimeoutError("server startup")
 
-        run("decode_512", [{"role": "user", "content": "List the integers from 1 to 1000, separated by commas."}], 512)
+        run("decode_1024", [{"role": "user", "content": "List the integers from 1 to 1000, separated by commas."}], 1024)
         try:
             image, _, _ = run("vision", [{"role": "user", "content": [
                 {"type": "text", "text": "What color is this image? Answer briefly."},
@@ -115,16 +115,24 @@ def main():
             report("tool_result", tool_calls=bool(result["choices"][0]["message"].get("tool_calls")))
         except (OSError, ValueError, KeyError) as error:
             report("tool_result", error=str(error))
+        try:
+            run("capacity_256k", [{"role": "user", "content": "Reply with OK."}], 262100, timeout=180)
+        except (OSError, ValueError, KeyError) as error:
+            report("capacity_256k", error=str(error))
         speed = 0
         for n in (4096, 16384, 65536):
             _, speed, _ = run(f"prefill_{n}", [{"role": "user", "content": "sample " * n + "Reply OK."}])
         # Keep the test within the Job's service interruption window.
-        remaining = min(1000, 1100 - (time.monotonic() - started))
+        remaining = min(1700, 1800 - (time.monotonic() - started))
         if speed and 261918 / speed * 1.3 < remaining:
-            run("prefill_256k", [{"role": "user", "content": "sample " * 261918 + "Reply OK."}],
-                timeout=remaining)
+            try:
+                run("context_256k", [{"role": "user", "content": "sample " * 261918 +
+                                      "List the integers from 1 to 1000, separated by commas."}],
+                    limit=128, timeout=remaining)
+            except (OSError, ValueError, KeyError) as error:
+                report("context_256k", error=str(error))
         else:
-            report("prefill_256k", skipped="estimated duration exceeds benchmark window")
+            report("context_256k", skipped="estimated duration exceeds benchmark window")
     finally:
         server.terminate()
         try:

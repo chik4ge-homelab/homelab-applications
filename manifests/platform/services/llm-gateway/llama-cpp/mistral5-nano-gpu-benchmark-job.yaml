@@ -1,0 +1,117 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mistral5-nano-gpu-benchmark-v3
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 2400
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      runtimeClassName: nvidia
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      tolerations:
+        - key: chik4ge.me/gpu
+          operator: Equal
+          value: "true"
+          effect: PreferNoSchedule
+      initContainers:
+        - name: install
+          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+          command: ["python", "-m", "pip", "install", "--break-system-packages", "--no-cache-dir", "--prefix", "/runtime", "-r", "/requirements/requirements.txt"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: requirements
+              mountPath: /requirements
+              readOnly: true
+            - name: runtime
+              mountPath: /runtime
+      containers:
+        - name: benchmark
+          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+          command: ["python", "/config/benchmark.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: PYTHONPATH
+              value: /runtime/local/lib/python3.12/dist-packages
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: PYTORCH_CUDA_ALLOC_CONF
+              value: expandable_segments:True
+            - name: M5_CUDA_MEMORY_FRACTION
+              value: "0.90"
+            - name: M5_PREFILL_CHUNK
+              value: "2048"
+            - name: M5_LONG_PREFILL_CHUNK
+              value: "1024"
+            - name: M5_MTP_PATH
+              value: /models/mistral5-nano-mtp/mtp_rtr2
+            - name: M5_VISION_PATH
+              value: /models/mistral5-nano-vision/2.5bpw
+            - name: M5_MODEL_PATH
+              value: /model24/mistral5-nano-24gb
+            - name: M5_MODEL_ID
+              value: mistral-5-nano-lamq-24gb
+            - name: M5_DECODE_GRAPHS
+              value: "1"
+            - name: M5_BOUNDED_WINDOW
+              value: "1"
+            - name: M5_MTP_DEPTH
+              value: "1"
+            - name: M5_FULL_LAYER_PREFETCH
+              value: "1"
+            - name: M5_STEADY_STATS
+              value: "1"
+            - name: M5_DIRECT_DMA
+              value: "1"
+            - name: M5_FAST_OPS
+              value: "1"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 32Gi
+              nvidia.com/gpu: "1"
+            limits:
+              memory: 32Gi
+              nvidia.com/gpu: "1"
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: model
+              mountPath: /models
+              readOnly: true
+            - name: model24
+              mountPath: /model24
+              readOnly: true
+            - name: runtime
+              mountPath: /runtime
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: mistral5-nano-runtime
+        - name: requirements
+          configMap:
+            name: mistral5-nano-requirements
+        - name: model
+          persistentVolumeClaim:
+            claimName: mistral5-nano-32gb-cache
+        - name: model24
+          persistentVolumeClaim:
+            claimName: mistral5-nano-24gb-cache
+        - name: runtime
+          emptyDir:
+            sizeLimit: 2Gi

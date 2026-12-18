@@ -13,6 +13,7 @@ resources:
   - mistral5-nano-vision-cache-job.yaml
   - mistral5-nano-mtp-cache-job.yaml
   - mistral5-nano-preflight-job.yaml
+  - mistral5-nano-gpu-benchmark-job.yaml
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
@@ -31,8 +32,6 @@ configMapGenerator:
       - mistral5-nano/decode_window.py
       - mistral5-nano/streaming.py
       - mistral5-nano/fast_ops.py
-      - mistral5-nano/prefill_ops.py
-      - mistral5-nano/prefill_kernel.py
       - mistral5-nano/dma.py
       - mistral5-nano/benchmark.py
       - mistral5-nano/vision.py
