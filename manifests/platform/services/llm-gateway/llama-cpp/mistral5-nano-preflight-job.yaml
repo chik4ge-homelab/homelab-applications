@@ -1,0 +1,56 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mistral5-nano-cuda-preflight-v1
+  labels:
+    app.kubernetes.io/name: mistral5-nano-preflight
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mistral5-nano-preflight
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      tolerations:
+        - key: chik4ge.me/gpu
+          operator: Equal
+          value: "true"
+          effect: PreferNoSchedule
+      containers:
+        - name: install
+          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              python -m pip install --break-system-packages --no-cache-dir --prefix /runtime -r /config/requirements.txt
+              PYTHONPATH=/runtime/local/lib/python3.12/dist-packages python -c 'import torch; import runtime_cuda.mistral5.model; assert torch.__version__.split("+")[0] == "2.14.0"; print("CUDA runtime dependencies verified")'
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: requirements
+              mountPath: /config
+              readOnly: true
+            - name: runtime
+              mountPath: /runtime
+      volumes:
+        - name: requirements
+          configMap:
+            name: mistral5-nano-requirements
+        - name: runtime
+          emptyDir:
+            sizeLimit: 2Gi
