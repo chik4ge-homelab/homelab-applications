@@ -5,7 +5,7 @@ from pathlib import Path
 
 SOURCE = Path("/bench")
 DEST = Path("/scratch")
-RUNTIME_SHA = "741473eca3cb57007faaa2ef2db52f893a180ba9791dc85dbc84da7ec2b14e74"
+RUNTIME_SHA = "10d7c5585c90b7f6a33188f5eb1bb94ffdfba42e09986b63569e4d45a1b1ba4f"
 MODELS = (
     ("text-fixed.gguf", "64e302ca6f76eb544ea6624c112be97c889dadda679cdf57fac2fdbd2c676cb9"),
     ("vision-q8.gguf", "00b4f77f1bb4b8833d2390783cd0d46475907240ccc83eda654356f5f93f0a1d"),
@@ -23,7 +23,7 @@ def digest(path):
 def main():
     if not (SOURCE / "ready").exists():
         raise RuntimeError("model preparation is incomplete")
-    runtime = SOURCE / "runtime-avx2.tgz"
+    runtime = SOURCE / "runtime-sparse-avx2-v1.tgz"
     if digest(runtime) != RUNTIME_SHA:
         raise ValueError("runtime checksum mismatch")
     (DEST / "runtime").mkdir(exist_ok=True)

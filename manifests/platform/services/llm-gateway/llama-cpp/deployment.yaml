@@ -84,7 +84,7 @@ spec:
             - -fa
             - "on"
             - "-b"
-            - "2048"
+            - "2560"
             - -ub
             - "640"
             - "-t"
@@ -121,6 +121,12 @@ spec:
             - --port
             - "8000"
           env:
+            - name: LLAMA_NEMO_SPARSE
+              value: "1"
+            - name: LLAMA_NEMO_SPARSE_PREFILL
+              value: "1"
+            - name: LLAMA_NEMO_MTP_KV_ONLY
+              value: "1"
             - name: LD_LIBRARY_PATH
               value: /scratch/runtime/llama:/usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib
             - name: LLAMA_API_KEY

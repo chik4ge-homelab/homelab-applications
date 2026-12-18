@@ -123,14 +123,17 @@ supported by llama.cpp. The Deployment stages checksum-verified weights and
 runtime from the Ceph PVC to node-local ephemeral storage, avoiding inference
 over Ceph. Startup therefore copies approximately 30 GiB.
 
-The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`
-and `scripts/mistral5-llama-recurrent.patch`. The script requires CUDA 13.1,
-CMake, Git and a C++ compiler. The existing PVC contains the verified
-`runtime-avx2.tgz` artifact. To recover a new PVC, build the archive and
-stream it into the running preparation Job's `/bench/runtime-avx2.tgz`.
-A rebuilt archive can have a different SHA-256. In that case update the pinned
-runtime checksum in the preparation and staging scripts and use a new Job
-name before syncing. The prepared model hashes are checked during staging.
+The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`,
+`scripts/mistral5-llama-recurrent.patch` and `scripts/mistral5-llama-sparse.patch`.
+The script requires CUDA 13.1, CMake, Git and a C++ compiler. The PVC contains
+the verified `runtime-sparse-avx2-v1.tgz` artifact and retains the previous
+`runtime-avx2.tgz` for rollback. To recover a new PVC, build the archive and
+stream it into the running preparation Job's `/bench/runtime-sparse-avx2-v1.tgz`.
+A rebuilt archive can have a different SHA-256 and size. Update the pinned
+checksum in the preparation and staging scripts and the size in the preparation
+script, then use a new Job name before syncing. Staging checks the model and
+runtime hashes. The HTTP benchmark is in `scripts/benchmark-mistral5-gguf.py`.
+Set `LLAMA_API_KEY` and use `--long` to include the 256K test.
 
 ## Pinned host weights on the RTX 3060 Ti
 
