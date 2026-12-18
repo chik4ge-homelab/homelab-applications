@@ -14,7 +14,7 @@ import urllib.request
 ROOT = Path("/bench")
 REVISION = "2e0a5d2a721596ef40c397bfe0aa0722b4920a2c"
 REPO = "magnitudedev/NemoChonk-Nano-95B-A7B-Preview-GGUF"
-RUNTIME_SHA = "5fe89f0d4da7ba40f0b3030f8204508df912890eedd3027fd79c40891e8f875b"
+RUNTIME_SHA = "b565575f8525f8a9af81c0f992f95b60dbf84d89455d93384ec72d64a730b7d9"
 FILES = (
     ("IQ2_XXS/NemoChonk-Nano-95B-A7B-Preview-IQ2_XXS.gguf", "text.gguf",
      30107860992, "b65980b4f6b6bf2ab3530337dbf90b226e6e29c3fc4749d71fd3db54a8e3c188"),
@@ -106,7 +106,7 @@ def download(remote, name, size, sha):
 def main():
     ROOT.mkdir(exist_ok=True)
     expected = (("text-fixed.gguf", 29966200832), ("vision-q8.gguf", 1777922048))
-    archive = ROOT / "runtime-disk-autosave-v1.tgz"
+    archive = ROOT / "runtime-disk-autosave-v2.tgz"
     if (ROOT / "ready").exists() and all(
             (ROOT / name).exists() and (ROOT / name).stat().st_size == size for name, size in expected):
         while not archive.exists():

@@ -1,7 +1,16 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index c7ce06a..b9823f4 100644
+index c7ce06a..af885d8 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
+@@ -714,7 +714,7 @@ struct server_slot {
+
+             // do not keep context of the child slots - the parent's context is enough
+             // nor of the stateless slots - no task ever reuses it
+-            if (task->is_child() || task->is_stateless() || audio_stream || task->type == SERVER_TASK_TYPE_REALTIME) {
++            if (task->is_child() || task->is_stateless() || !task->params.cache_prompt || audio_stream || task->type == SERVER_TASK_TYPE_REALTIME) {
+                 prompt_clear();
+             }
+
 @@ -1196,6 +1196,8 @@ private:
      int n_empty_consecutive = 0;
 
@@ -19,7 +28,7 @@ index c7ce06a..b9823f4 100644
 +    // cache still handles lookup, compatibility checks, eviction and shutdown.
 +    void autosave_prompt_cache(const server_slot & slot) {
 +        if (!getenv("LLAMA_PROMPT_DISK_AUTOSAVE") || !prompt_cache || !prompt_cache->disk ||
-+            !slot.task || slot.task->type != SERVER_TASK_TYPE_COMPLETION ||
++            !slot.task || slot.task->type != SERVER_TASK_TYPE_COMPLETION || !slot.task->params.cache_prompt ||
 +            slot.task->is_child() || slot.task->is_stateless() || slot.stats.n_gen == 0) {
 +            return;
 +        }

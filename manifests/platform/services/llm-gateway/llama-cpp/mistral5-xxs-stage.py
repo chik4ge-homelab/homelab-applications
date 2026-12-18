@@ -7,7 +7,7 @@ from pathlib import Path
 SOURCE = Path("/bench")
 DEST = Path("/scratch")
 CACHE = Path("/kv-cache/mistral5-xxs-autosave-v1")
-RUNTIME_SHA = "5fe89f0d4da7ba40f0b3030f8204508df912890eedd3027fd79c40891e8f875b"
+RUNTIME_SHA = "b565575f8525f8a9af81c0f992f95b60dbf84d89455d93384ec72d64a730b7d9"
 MODELS = (
     ("text-fixed.gguf", "64e302ca6f76eb544ea6624c112be97c889dadda679cdf57fac2fdbd2c676cb9"),
     ("vision-q8.gguf", "00b4f77f1bb4b8833d2390783cd0d46475907240ccc83eda654356f5f93f0a1d"),
@@ -25,7 +25,7 @@ def digest(path):
 def main():
     if not (SOURCE / "ready").exists():
         raise RuntimeError("model preparation is incomplete")
-    runtime = SOURCE / "runtime-disk-autosave-v1.tgz"
+    runtime = SOURCE / "runtime-disk-autosave-v2.tgz"
     if digest(runtime) != RUNTIME_SHA:
         raise ValueError("runtime checksum mismatch")
     (DEST / "runtime").mkdir(exist_ok=True)

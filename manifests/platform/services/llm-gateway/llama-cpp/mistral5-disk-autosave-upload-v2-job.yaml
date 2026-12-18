@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: mistral5-disk-autosave-upload-v1
+  name: mistral5-disk-autosave-upload-v2
   annotations:
     argocd.argoproj.io/sync-wave: "0"
 spec:
@@ -26,8 +26,8 @@ spec:
             - -c
             - |
               set -eu
-              until [ -f /bench/runtime-disk-autosave-v1.ready ]; do sleep 3; done
-              echo '5fe89f0d4da7ba40f0b3030f8204508df912890eedd3027fd79c40891e8f875b  /bench/runtime-disk-autosave-v1.tgz' | sha256sum -c -
+              until [ -f /bench/runtime-disk-autosave-v2.ready ]; do sleep 3; done
+              echo 'b565575f8525f8a9af81c0f992f95b60dbf84d89455d93384ec72d64a730b7d9  /bench/runtime-disk-autosave-v2.tgz' | sha256sum -c -
           resources:
             requests:
               cpu: 10m

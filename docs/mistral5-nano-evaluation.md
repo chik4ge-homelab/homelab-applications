@@ -38,7 +38,8 @@ The server saves completed prompts of at least 1,024 tokens to the
 `llama-cpp-cache` Ceph PVC under `mistral5-xxs-autosave-v1`. Similar
 conversations reuse the last snapshot until they grow by more than 8,192
 tokens. The server also saves on RAM eviction and graceful shutdown. A crash
-can lose changes made since the last snapshot. The disk cache is capped at
+can lose changes made since the last snapshot. Requests with `cache_prompt=false`
+are cleared without saving. The disk cache is capped at
 24 GiB, with older entries evicted. It contains prompt tokens and must be
 protected as sensitive data.
 
@@ -184,12 +185,12 @@ The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`,
 `scripts/mistral5-llama-adaptive-mtp.patch`, plus
 `scripts/mistral5-llama-disk-autosave.patch`.
 The script requires CUDA 13.1, CMake, Git and a C++ compiler. The PVC contains
-the verified `runtime-disk-autosave-v1.tgz` artifact and retains
+the verified `runtime-disk-autosave-v2.tgz` artifact and retains
 `runtime-adaptive-v1.tgz`,
 `runtime-indexer-mma-v1.tgz`, `runtime-sparse-avx2-v1.tgz` and
 `runtime-avx2.tgz` for rollback. To recover
 a new PVC, build the archive and stream it into the running preparation Job's
-`/bench/runtime-disk-autosave-v1.tgz`.
+`/bench/runtime-disk-autosave-v2.tgz`.
 A rebuilt archive can have a different SHA-256 and size. Update the pinned
 checksum in the preparation and staging scripts and the size in the preparation
 script, then use a new Job name before syncing. Staging checks the model and
