@@ -43,6 +43,11 @@
   ],
   "packageRules": [
     {
+      "description": "Update PyTorch with the pinned LookAtMyQuant CUDA dependency and validate GPU inference first",
+      "matchPackageNames": ["pytorch/pytorch"],
+      "enabled": false
+    },
+    {
       "description": "disable patch automerge for ceph and cuda related deps",
       "matchPackageNames": [
         "/.*ceph.*/",

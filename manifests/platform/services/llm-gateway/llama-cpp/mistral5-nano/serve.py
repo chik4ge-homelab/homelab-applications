@@ -7,10 +7,12 @@ import runtime_cuda.mistral5.model as nano_model
 import runtime_cuda.mistral5.packed_runtime as packed
 from runtime_cuda.server import main
 from kv import install_compact_kv
+from streaming import install_bulk_streaming
 from tools import install_tool_support
 
 
 def configure_cache():
+    torch.set_num_threads(int(os.environ.get("M5_CPU_THREADS", "4")))
     capacity = int(os.environ.get("M5_EXPERT_CACHE_BYTES", "0"))
     if capacity < 0:
         raise ValueError("M5_EXPERT_CACHE_BYTES must be non-negative")
@@ -28,6 +30,7 @@ def configure_cache():
             cache.cold[key] = data
 
     packed.ExpertCache.seed = seed_pageable
+    install_bulk_streaming()
     original = nano_model.M5PackedRuntime
 
     def bounded_runtime(*args, **kwargs):

@@ -19,4 +19,5 @@ configMapGenerator:
       - mistral5-nano/serve.py
       - mistral5-nano/tools.py
       - mistral5-nano/kv.py
+      - mistral5-nano/streaming.py
       - mistral5-nano/requirements.txt
