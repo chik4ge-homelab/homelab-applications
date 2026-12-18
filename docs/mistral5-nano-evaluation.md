@@ -58,3 +58,21 @@ Commit `14a531f8` contains the short-context cache and index test. Both require
 exclusive GPU access, so the production Deployment was temporarily scaled
 down during the tests. Benchmark prompts, token counts and timing are emitted
 as `BENCH` log records.
+
+## llama.cpp GGUF comparison
+
+The experimental llama.cpp build at `1c41efb` included the Mistral 5
+support from [PR 35025](https://github.com/ggml-org/llama.cpp/pull/35025).
+It tested the pinned [IQ2_M GGUF](https://huggingface.co/ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF)
+with a Q8_0 CPU vision projector, Q4_0 KV, MTP depth 2 and 262,144 context.
+The local RTX 5070 Ti achieved 1,229 and 1,391 prefill tok/s at 4K and 16K
+and 29.8 decode tok/s with one configuration. These are local results on
+different hardware.
+
+On the RTX 3060 Ti, the mmap configuration started at 6,890 MiB GPU usage
+but made no prompt progress for several minutes while reading from Ceph.
+A resident configuration with one expert layer on the GPU started at
+7,752 MiB, then failed on the first inference with CUDA out of memory.
+Disabling CUDA graphs still failed during MTP flash attention allocation.
+No successful throughput result was obtained on the 3060 Ti, so this
+backend was not deployed. The LookAtMyQuant runtime remains in production.
