@@ -131,3 +131,26 @@ stream it into the running preparation Job's `/bench/runtime-avx2.tgz`.
 A rebuilt archive can have a different SHA-256. In that case update the pinned
 runtime checksum in the preparation and staging scripts and use a new Job
 name before syncing. The prepared model hashes are checked during staging.
+
+## Pinned host weights on the RTX 3060 Ti
+
+The production runtime now uses `--load-mode none`. This keeps host expert
+weights in the CUDA host buffer and enables the MoE cache's pinned-memory
+transfer path. The deployment retains the 32 GiB memory limit, 262,144-token
+context, image projector, Q4_0 KV cache, and MTP depth 2.
+
+| Synthetic test on the RTX 3060 Ti | Measured result |
+| --- | ---: |
+| Prefill, 4,100 tokens | 960.8 tok/s |
+| Prefill, 16,388 tokens | 977.0 tok/s |
+| Prefill, 65,540 tokens | 820.1 tok/s |
+| Prefill, 261,930 tokens | 524.2 tok/s |
+| Decode, 1,024 tokens after a short prompt | 75.0 tok/s |
+| Decode, 128 tokens after 261,930 tokens | 35.1 tok/s |
+| MTP acceptance, short / long | 670/705 / 82/90 |
+
+The image smoke test identified a red image and the tool smoke test returned
+a structured `get_weather` call. GPU memory usage was observed at 7,797 MiB
+during prefill. The 1,000 tok/s prefill target and the 50 tok/s decode target
+at 256K remain unmet. The benchmark uses repeated synthetic text for long
+contexts, so throughput and MTP acceptance depend on the actual prompt.

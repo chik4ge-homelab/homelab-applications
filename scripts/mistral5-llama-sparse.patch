@@ -1,0 +1,145 @@
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+index f486d27..7b4667b 100644
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -126,4 +126,19 @@ static __global__ void dequantize_block_q4_0(const void * __restrict__ vx, dst_t
+ }
+
++// Dequantize only the selected cache rows into their original positions.
++static __global__ void dequantize_block_q4_0_f16_rows(
++        const block_q4_0 * src, half * dst, const int64_t ne00, const int64_t ne01,
++        const int32_t * rows, const int64_t n_rows) {
++    const int64_t idx = blockIdx.x;
++    const int64_t row = idx < n_rows ? rows[idx] : 0;
++    const int64_t col = int64_t(blockIdx.y)*QK4_0 + threadIdx.x;
++    if (row < 0 || row >= ne01 || col >= ne00) {
++        return;
++    }
++    const block_q4_0 * block = src + row*(ne00/QK4_0) + blockIdx.y;
++    const int q = (block->qs[threadIdx.x % (QK4_0/2)] >> (threadIdx.x < QK4_0/2 ? 0 : 4)) & 15;
++    dst[row*ne00 + col] = __float2half_rn(__half2float(block->d) * (q - 8));
++}
++
+ template<typename dst_t>
+ static __global__ void dequantize_block_q4_1(const void * __restrict__ vx, dst_t * __restrict__ yy, int nb32) {
+@@ -723,5 +738,19 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
+ }
+
++static void dequantize_block_q4_0_f16_rows_cuda(
++        const void * src, half * dst, const int64_t ne00, const int64_t ne01,
++        const int32_t * rows, const int64_t n_rows, cudaStream_t stream) {
++    if (ne00 % QK4_0 != 0 || n_rows >= ne01 || n_rows >= INT32_MAX || ne00/QK4_0 > 65535) {
++        dequantize_row_q4_0_cuda<half>(src, dst, ne00*ne01, stream);
++        return;
++    }
++    dequantize_block_q4_0_f16_rows<<<dim3(n_rows + 1, ne00/QK4_0), QK4_0, 0, stream>>>(
++            (const block_q4_0 *) src, dst, ne00, ne01, rows, n_rows);
++}
++
+ to_fp16_rows_cuda_t ggml_get_to_fp16_rows_cuda(ggml_type type) {
++    if (type == GGML_TYPE_Q4_0 && fp16_available(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
++        return dequantize_block_q4_0_f16_rows_cuda;
++    }
+     if (type == GGML_TYPE_Q8_0 && fp16_available(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
+         return dequantize_block_q8_0_f16_rows_cuda;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 5c7e539..ce15f09 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -412,6 +412,8 @@ llama_context::llama_context(
+             // a unified cache attends to the cells of each sequence only
+             // the k-pool (QSA) selection attends through row lists whenever the cache has a single stream
++            const char * nemo_sparse = getenv("LLAMA_NEMO_SPARSE");
+             cparams.auto_fkvr = (cparams.kv_unified && model.arch != LLM_ARCH_NEMOCHONK) ||
+-                                (hparams.indexer_kpool > 0 && cparams.n_seq_max == 1);
++                                (hparams.indexer_kpool > 0 && cparams.n_seq_max == 1) ||
++                                (model.arch == LLM_ARCH_NEMOCHONK && nemo_sparse && nemo_sparse[0] == '1');
+         } else {
+             LLAMA_LOG_INFO("%s: LLAMA_KV_ROWS_DISABLE set, disabling kv_rows\n", __func__);
+diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
+index f8afdaf..f8535f8 100644
+--- a/src/models/nemochonk.cpp
++++ b/src/models/nemochonk.cpp
+@@ -1,2 +1,3 @@
++#include <cstdlib>
+ #include "models.h"
+ #include "llama-memory-hybrid-idx.h"
+@@ -278,4 +279,28 @@ ggml_tensor * llama_model_nemochonk::graph::build_mtp(llm_graph_input_mem_hybrid
+     auto * x = build_lora_mm(l.nextn.eh_proj, ggml_concat(ctx0, e, h, 0));
+     auto * cur = build_norm(x, l.attn_norm, nullptr, LLM_NORM_RMS, il);
++    const auto * kv_only = std::getenv("LLAMA_NEMO_MTP_KV_ONLY");
++    if (kv_only && kv_only[0] == '1' && cparams.embeddings_nextn_masked && n_outputs == 0) {
++        // Draft catch-up needs the cache for every prompt token, but no
++        // attention or feed-forward output when no token requests logits.
++        auto * attn = inp->get_attn();
++        auto * k = ggml_reshape_3d(ctx0, build_lora_mm(l.wk, cur), n_embd_head_k, hparams.n_head_kv(il), n_tokens);
++        auto * v = ggml_reshape_3d(ctx0, build_lora_mm(l.wv, cur), n_embd_head_v, hparams.n_head_kv(il), n_tokens);
++        if (attn->self_k_rot[il]) {
++            k = llama_mul_mat_hadamard(ctx0, k, attn->self_k_rot[il]);
++        }
++        if (attn->self_v_rot[il]) {
++            v = llama_mul_mat_hadamard(ctx0, v, attn->self_v_rot[il]);
++        }
++        if (auto * scale = attn->mctx->get_k_scale(il)) {
++            k = ggml_div(ctx0, k, scale);
++        }
++        if (auto * scale = attn->mctx->get_v_scale(il)) {
++            v = ggml_div(ctx0, v, scale);
++        }
++        ggml_build_forward_expand(gf, attn->mctx->cpy_k(ctx0, k, attn->get_k_idxs(), il));
++        ggml_build_forward_expand(gf, attn->mctx->cpy_v(ctx0, v, attn->get_v_idxs(), il));
++        (void) build_indexer_mask(inp, cur, il);
++        return x;
++    }
+     auto * residual = ggml_add(ctx0, x, build_mqa(inp, cur, il));
+     cur = build_norm(residual, l.ffn_norm, nullptr, LLM_NORM_RMS, il);
+@@ -291,5 +316,36 @@ ggml_tensor * llama_model_nemochonk::graph::build_mqa(llm_graph_input_mem_hybrid
+     auto * v = ggml_reshape_3d(ctx0, build_lora_mm(l.wv, x), n_embd_head_v, hparams.n_head_kv(il), n_tokens);
+     auto * mask = build_indexer_mask(inp, x, il);
+-    return build_attn(inp->get_attn(), l.wo, nullptr, q, k, v, nullptr, nullptr, nullptr, 1.0f/sqrtf(n_embd_head_k), il, mask);
++    auto * attn = inp->get_attn();
++    if (mask && mask->type == GGML_TYPE_I32) {
++        // Give every query its own list of selected KV rows. The original mask
++        // is gathered too, so future and unused cache cells remain masked.
++        auto * rows = ggml_reshape_2d(ctx0, mask, hparams.indexer_top_k, n_tokens);
++        auto * raw = attn->self_attn_mask.raw;
++        auto * per_query = ggml_reshape_3d(ctx0, raw, 1, raw->ne[0], n_tokens);
++        auto * selected = ggml_get_rows(ctx0, per_query, rows);
++        auto * selected_mask = ggml_reshape_4d(ctx0, ggml_cast(ctx0, selected, GGML_TYPE_F16),
++                hparams.indexer_top_k, 1, 1, n_tokens);
++        auto * saved_rows = attn->self_attn_mask.rows;
++        attn->self_attn_mask.rows = rows;
++        auto * result = build_attn(attn, l.wo, nullptr, q, k, v, nullptr, nullptr, nullptr,
++                1.0f/sqrtf(n_embd_head_k), il, selected_mask);
++        attn->self_attn_mask.rows = saved_rows;
++        return result;
++    }
++    auto * result = build_attn(attn, l.wo, nullptr, q, k, v, nullptr, nullptr, nullptr, 1.0f/sqrtf(n_embd_head_k), il, mask);
++    const auto * sparse_prefill = std::getenv("LLAMA_NEMO_SPARSE_PREFILL");
++    if (sparse_prefill && sparse_prefill[0] == '1' && cparams.flash_attn &&
++            mask && n_tokens > 8 && mask->ne[0] >= 32768 && !attn->self_attn_mask.rows) {
++        // The mask contains at most indexer_top_k finite entries per query.
++        // Let the backend compact the union of each query tile before attention.
++        const auto & nodes = res->get_fused_nodes();
++        for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
++            if (it->il == il && it->op == LLM_FUSED_OP_FLASH_ATTN) {
++                ggml_flash_attn_ext_set_n_kv_max(it->tensor, hparams.indexer_top_k);
++                break;
++            }
++        }
++    }
++    return result;
+ }
+
+@@ -349,4 +405,11 @@ ggml_tensor * llama_model_nemochonk::graph::build_indexer_mask(llm_graph_input_m
+     auto * indices = ggml_top_k(ctx0, scores, hparams.indexer_top_k);
+     cb(indices, "indexer_top_k", il);
++    const auto * sparse = std::getenv("LLAMA_NEMO_SPARSE");
++    if (sparse && sparse[0] == '1' && cparams.flash_attn && cparams.fused_kv_rows &&
++            !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f && streams == 1 && n_tokens <= 8 &&
++            cache->get_n_kv() >= 8192 && !attn->self_attn_mask.rows &&
++            mask->ne[1] == n_tokens && mask->ne[2] == 1 && mask->ne[3] == 1) {
++        return indices;
++    }
+     return build_top_k_mask(mask, indices, il);
+ }

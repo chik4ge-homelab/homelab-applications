@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mistral5-sparse-upload-v1
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      tolerations:
+        - key: chik4ge.me/gpu
+          operator: Equal
+          value: "true"
+          effect: PreferNoSchedule
+      containers:
+        - name: upload
+          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              until [ -f /bench/runtime-sparse-avx2-v1.ready ]; do sleep 3; done
+              echo '10d7c5585c90b7f6a33188f5eb1bb94ffdfba42e09986b63569e4d45a1b1ba4f  /bench/runtime-sparse-avx2-v1.tgz' | sha256sum -c -
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: model
+              mountPath: /bench
+      volumes:
+        - name: model
+          persistentVolumeClaim:
+            claimName: mistral5-xxs-benchmark

@@ -16,6 +16,7 @@ git -C "$work/source" remote add origin https://github.com/ggml-org/llama.cpp.gi
 git -C "$work/source" fetch --depth 1 origin cecd4219456a60216d48268de6c8404e3834840c
 git -C "$work/source" checkout -q --detach FETCH_HEAD
 git -C "$work/source" apply "$script_dir/mistral5-llama-recurrent.patch"
+git -C "$work/source" apply "$script_dir/mistral5-llama-sparse.patch"
 cmake -S "$work/source" -B "$work/build" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
     -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES='86;120a' \
