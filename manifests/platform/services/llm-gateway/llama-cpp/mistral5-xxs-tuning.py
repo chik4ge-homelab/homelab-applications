@@ -23,7 +23,7 @@ def serve(cache, ubatch):
             "-c", "262144", "-np", "1", "-ctk", "q4_0", "-ctv", "q4_0", "-fa", "on",
             "-b", "2048", "-ub", str(ubatch), "-t", "8", "-tb", "8", "--cache-ram", "0",
             "--moe-cache-mib", str(cache), "--moe-cache-cpu-share", "0",
-            "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+            "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--spec-draft-n-ubatch", "128",
             "--spec-draft-type-k", "q4_0", "--spec-draft-type-v", "q4_0",
             "--jinja", "--reasoning", "off", "--alias", "nano-xxs",
             "--host", "127.0.0.1", "--port", "18082"]

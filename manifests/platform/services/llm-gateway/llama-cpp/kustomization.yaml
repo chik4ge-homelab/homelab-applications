@@ -3,7 +3,6 @@ kind: Kustomization
 resources:
   - mistral5-xxs-prepare.yaml
   - mistral5-xxs-benchmark-job.yaml
-  - mistral5-xxs-tuning-job.yaml
   - mistral5-xxs-midbatch-job.yaml
   - deployment.yaml
   - externalsecret.yaml
@@ -23,11 +22,6 @@ configMapGenerator:
   - name: mistral5-xxs-midbatch
     files:
       - mistral5-xxs-midbatch.py
-      - mistral5-xxs-tuning.py
-      - mistral5-xxs-benchmark.py
-      - mistral5-xxs-stage.py
-  - name: mistral5-xxs-tuning
-    files:
       - mistral5-xxs-tuning.py
       - mistral5-xxs-benchmark.py
       - mistral5-xxs-stage.py

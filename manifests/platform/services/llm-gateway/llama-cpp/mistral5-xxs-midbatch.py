@@ -7,12 +7,12 @@ spec = importlib.util.spec_from_file_location(
 tuning = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tuning)
 bench = tuning.bench
-PROFILES = ((1024, 640), (896, 768), (768, 768), (768, 640))
+PROFILES = ((1024, 512), (768, 512), (1024, 640), (896, 768), (768, 640))
 
 
 def main():
     # Maximize the smaller fraction of the two requested speed targets.
-    results = [(min(893.21 / 1000, 53.38 / 50), 1024, 512)]
+    results = []
     for cache, ubatch in PROFILES:
         try:
             with tuning.serve(cache, ubatch):
@@ -25,10 +25,10 @@ def main():
                     results.append((min(prefill / 1000, decode / 50), cache, ubatch))
         except (OSError, RuntimeError, TimeoutError, KeyError) as error:
             bench.report("mid_failed", cache_mib=cache, ubatch=ubatch, error=str(error))
+    if not results:
+        raise RuntimeError("no usable bounded profiles")
     _, cache, ubatch = max(results)
     bench.report("mid_selected", cache_mib=cache, ubatch=ubatch, scores=results)
-    if ubatch == 512:
-        return
     with tuning.serve(cache, ubatch):
         bench.completion("mid_final_decode_1024", "List the integers from 1 to 1000, separated by commas.", 1024)
         for n in (4096, 16384, 65536):
