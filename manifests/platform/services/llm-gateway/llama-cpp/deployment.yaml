@@ -121,6 +121,8 @@ spec:
             - --port
             - "8000"
           env:
+            - name: LLAMA_NEMO_ADAPTIVE_MTP
+              value: "1"
             - name: GGML_CUDA_NEMO_INDEXER_MMA
               value: "1"
             - name: LLAMA_NEMO_SPARSE
