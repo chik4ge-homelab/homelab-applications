@@ -9,6 +9,7 @@ resources:
   - mistral5-nano-cache-pvc.yaml
   - mistral5-nano-cache-job.yaml
   - mistral5-nano-vision-cache-job.yaml
+  - mistral5-nano-mtp-cache-job.yaml
   - mistral5-nano-preflight-job.yaml
   - service.yaml
   - networkpolicy.yaml
@@ -27,6 +28,10 @@ configMapGenerator:
   - name: mistral5-nano-vision-cache
     files:
       - mistral5-nano-vision-cache.py
+  - name: mistral5-nano-mtp-cache
+    files:
+      - mistral5-nano-cache.py
+      - mistral5-nano-mtp-cache.py
   - name: mistral5-nano-requirements
     files:
       - mistral5-nano/requirements.txt
