@@ -1,6 +1,6 @@
 {
   "defaultProvider": "local-llama",
-  "defaultModel": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+  "defaultModel": "mistral-5-nano-lamq-24gb",
   "defaultThinkingLevel": "off",
   "quietStartup": true,
   "defaultProjectTrust": "never",
