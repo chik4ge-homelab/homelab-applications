@@ -1,6 +1,38 @@
 # Mistral 5 Nano evaluation
 
-## RTX 3060 Ti results
+## Current deployment and RTX 3060 Ti results
+
+The GitOps deployment uses the IQ2_XXS GGUF, a 262,144-token context, CPU
+vision projection, and adaptive MTP with up to three draft tokens. It runs on
+`k8s-w-edelweiss` with one 8 GiB GPU and a 32 GiB pod memory limit. The original
+Qwen model name remains available as a LiteLLM alias.
+
+| Synthetic test | Measured result |
+| --- | ---: |
+| Prefill, 4,100 tokens | 1,010.1 tok/s |
+| Prefill, 16,388 tokens | 1,043.2 tok/s |
+| Prefill, 65,540 tokens | 978.6 tok/s |
+| Prefill, 261,930 text tokens | 812.9 tok/s |
+| Decode, 1,024 tokens after a short prompt | 83.1 tok/s |
+| Decode, 128 tokens after 261,930 text tokens | 50.4 tok/s |
+| Prefill, 261,530 tokens including an image | 662.2 tok/s |
+| Decode, 72 tokens after the image prompt | 36.8 tok/s |
+
+The red-image and structured tool-call smoke tests passed. The long image
+test returned `Red.` and accepted 30 of 46 draft tokens. The long text test
+accepted 89 of 93. GPU memory peaked at 7,799 MiB in the sampled text run.
+The 1,000 tok/s prefill target was missed at 256K, and the 50 tok/s decode
+target was met narrowly for text and missed for image input. These are single
+synthetic runs. Draft acceptance and throughput vary with content. The smoke
+tests do not establish general model quality.
+
+The adaptive MTP patch estimates acceptance by draft position and selects a
+draft length using an estimated cost, periodically probing longer drafts.
+The server keeps MTP enabled throughout. The benchmark can be run with
+`scripts/benchmark-mistral5-gguf.py --long` and `--long-image-only` against
+the server's HTTP port. Set `LLAMA_API_KEY` when authentication is required.
+
+## Earlier LookAtMyQuant results
 
 The LookAtMyQuant 24GB mixed bundle was tested on `k8s-w-edelweiss`
 with an 8,192 MiB RTX 3060 Ti and a 32 GiB pod memory limit. The runtime
@@ -124,13 +156,15 @@ runtime from the Ceph PVC to node-local ephemeral storage, avoiding inference
 over Ceph. Startup therefore copies approximately 30 GiB.
 
 The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`,
-`scripts/mistral5-llama-recurrent.patch`, `scripts/mistral5-llama-sparse.patch`
-and `scripts/mistral5-llama-indexer-mma.patch`.
+`scripts/mistral5-llama-recurrent.patch`, `scripts/mistral5-llama-sparse.patch`,
+`scripts/mistral5-llama-indexer-mma.patch` and
+`scripts/mistral5-llama-adaptive-mtp.patch`.
 The script requires CUDA 13.1, CMake, Git and a C++ compiler. The PVC contains
-the verified `runtime-indexer-mma-v1.tgz` artifact and retains
-`runtime-sparse-avx2-v1.tgz` and `runtime-avx2.tgz` for rollback. To recover
+the verified `runtime-adaptive-v1.tgz` artifact and retains
+`runtime-indexer-mma-v1.tgz`, `runtime-sparse-avx2-v1.tgz` and
+`runtime-avx2.tgz` for rollback. To recover
 a new PVC, build the archive and stream it into the running preparation Job's
-`/bench/runtime-indexer-mma-v1.tgz`.
+`/bench/runtime-adaptive-v1.tgz`.
 A rebuilt archive can have a different SHA-256 and size. Update the pinned
 checksum in the preparation and staging scripts and the size in the preparation
 script, then use a new Job name before syncing. Staging checks the model and
