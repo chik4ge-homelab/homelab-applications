@@ -1,10 +1,13 @@
 """Prepare the pinned Mistral 5 GGUF comparison on a temporary volume."""
 import hashlib
+import json
 import os
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.request
 
@@ -33,33 +36,71 @@ def download(remote, name, size, sha):
     if dest.exists() and dest.stat().st_size == size and digest(dest) == sha:
         return
     part = ROOT / (name + ".part")
+    state_file = ROOT / (name + ".ranges.json")
     url = f"https://huggingface.co/{REPO}/resolve/{REVISION}/{remote}"
-    for attempt in range(6):
-        try:
-            offset = part.stat().st_size if part.exists() else 0
-            if offset > size:
-                part.unlink()
-                offset = 0
-            if offset != size:
-                headers = {"User-Agent": "homelab-model-cache/1"}
-                if offset:
-                    headers["Range"] = f"bytes={offset}-"
-                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
-                    if offset and r.status != 206:
-                        offset = 0
-                    with part.open("ab" if offset else "wb") as out:
-                        while chunk := r.read(8 << 20):
-                            out.write(chunk)
-            if part.stat().st_size != size or digest(part) != sha:
-                part.unlink(missing_ok=True)
-                raise ValueError(f"checksum mismatch: {name}")
-            os.replace(part, dest)
-            print(f"verified {name}", flush=True)
-            return
-        except (OSError, ValueError):
-            if attempt == 5:
-                raise
-            time.sleep(min(60, 2 ** (attempt + 1)))
+    if state_file.exists():
+        state = json.loads(state_file.read_text())
+    else:
+        base = part.stat().st_size if part.exists() else 0
+        if base > size:
+            part.unlink()
+            base = 0
+        state = {"base": base, "done": []}
+        state_file.write_text(json.dumps(state))
+    base = state["base"]
+    ranges = [(base + (size - base) * i // 4, base + (size - base) * (i + 1) // 4) for i in range(4)]
+    lock = threading.Lock()
+    fd = os.open(part, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        os.ftruncate(fd, size)
+
+        def fetch(i):
+            if i in state["done"]:
+                return
+            start, end = ranges[i]
+            pos = start
+            for attempt in range(6):
+                try:
+                    if pos < end:
+                        headers = {"User-Agent": "homelab-model-cache/1", "Range": f"bytes={pos}-{end - 1}"}
+                        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
+                            if r.status != 206 or not r.headers.get("Content-Range", "").startswith(f"bytes {pos}-"):
+                                raise ValueError("server did not honor range")
+                            while pos < end:
+                                chunk = r.read(min(8 << 20, end - pos))
+                                if not chunk:
+                                    raise OSError("short range")
+                                view = memoryview(chunk)
+                                while view:
+                                    written = os.pwrite(fd, view, pos)
+                                    if not written:
+                                        raise OSError("short write")
+                                    pos += written
+                                    view = view[written:]
+                    os.fsync(fd)
+                    with lock:
+                        state["done"].append(i)
+                        temp = state_file.with_suffix(".tmp")
+                        temp.write_text(json.dumps(state))
+                        os.replace(temp, state_file)
+                    print(f"downloaded {name} range {i + 1}/4", flush=True)
+                    return
+                except (OSError, ValueError):
+                    if attempt == 5:
+                        raise
+                    time.sleep(min(60, 2 ** (attempt + 1)))
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(fetch, range(4)))
+    finally:
+        os.close(fd)
+    if part.stat().st_size != size or digest(part) != sha:
+        part.unlink(missing_ok=True)
+        state_file.unlink(missing_ok=True)
+        raise ValueError(f"checksum mismatch: {name}")
+    os.replace(part, dest)
+    state_file.unlink(missing_ok=True)
+    print(f"verified {name}", flush=True)
 
 
 def main():

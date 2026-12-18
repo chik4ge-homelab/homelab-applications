@@ -12,7 +12,9 @@ spec:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: mistral5-xxs-prepare
+  name: mistral5-xxs-prepare-v2
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   automountServiceAccountToken: false
   nodeSelector:
