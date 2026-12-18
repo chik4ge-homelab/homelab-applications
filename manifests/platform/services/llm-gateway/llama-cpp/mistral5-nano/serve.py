@@ -9,6 +9,7 @@ from runtime_cuda.server import main
 from kv import install_compact_kv
 from streaming import install_bulk_streaming
 from tools import install_tool_support
+from vision import install_lazy_vision
 
 
 def configure_cache():
@@ -43,7 +44,7 @@ if __name__ == "__main__":
     configure_cache()
     install_compact_kv()
     install_tool_support()
-    raise SystemExit(main([
+    args = [
         os.environ.get("M5_MODEL_PATH", "/models/mistral5-nano"),
         "--device", "cuda",
         "--preset", "16gb",
@@ -55,4 +56,8 @@ if __name__ == "__main__":
         "--prefill-chunk", os.environ.get("M5_PREFILL_CHUNK", "128"),
         "--prompt-cache", "0",
         "--no-mtp",
-    ]))
+    ]
+    if vision_path := os.environ.get("M5_VISION_PATH"):
+        install_lazy_vision()
+        args += ["--vision", vision_path, "--vision-mode", "cpu"]
+    raise SystemExit(main(args))

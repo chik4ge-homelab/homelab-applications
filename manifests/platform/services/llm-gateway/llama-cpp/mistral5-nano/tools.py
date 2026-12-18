@@ -5,11 +5,12 @@ import uuid
 from contextlib import closing
 
 
-def encode_messages(tok, messages, tools, effort):
+def encode_messages(tok, messages, tools, effort, image_tokens=(), image_placeholder=None):
     s = tok.special
     ids = [tok.bos]
     first_user = True
     seen_turn = False
+    images = iter(image_tokens)
     for message in messages:
         role = message["role"]
         content = message.get("content", "")
@@ -24,7 +25,15 @@ def encode_messages(tok, messages, tools, effort):
                 settings = json.dumps({"reasoning_effort": effort})
                 ids += [s["[MODEL_SETTINGS]"], *tok.encode(settings), s["[/MODEL_SETTINGS]"]]
                 first_user = False
-            ids += [s["[INST]"], *tok.encode(content), s["[/INST]"]]
+            ids.append(s["[INST]"])
+            parts = content.split(image_placeholder) if image_placeholder else [content]
+            for part in parts[:-1]:
+                ids.extend(tok.encode(part))
+                grid = next(images, None)
+                if grid is None:
+                    raise ValueError("missing image for placeholder")
+                ids.extend(grid)
+            ids += [*tok.encode(parts[-1]), s["[/INST]"]]
         elif role == "assistant" and seen_turn:
             ids.extend(tok.encode(content.rstrip(" ")))
             for call in message.get("tool_calls", []):
@@ -38,6 +47,8 @@ def encode_messages(tok, messages, tools, effort):
             raise ValueError("invalid message order for Mistral V15")
     if first_user or messages[-1]["role"] not in ("user", "tool"):
         raise ValueError("generation must follow a user or tool result")
+    if next(images, None) is not None:
+        raise ValueError("unused image")
     return ids
 
 
@@ -62,8 +73,6 @@ def install_tool_support():
     def prepare(self, req, *, gone=None):
         images = []
         messages = normalize_messages(req.get("messages"), images=images)
-        if images:
-            raise RequestError(400, "this deployment does not include the vision companion")
         tools, names = request_tools(req)
         history = any(m["role"] == "tool" or m.get("tool_calls") for m in messages)
         if not tools and not history:
@@ -71,7 +80,33 @@ def install_tool_support():
         try:
             effort = "low" if self.args.no_thinking else normalize_effort(
                 req.get("reasoning_effort") or self.args.reasoning_effort)
-            ids = encode_messages(self.tok, messages, tools, effort)
+            pixels = None
+            if images:
+                if self.model.vision is None or self.vision_config is None:
+                    raise ValueError("vision companion is unavailable")
+                from PIL import Image
+                from runtime_mlx.mistral5.vision import prepare_image
+                from runtime_mlx.vision_common import IMAGE_PLACEHOLDER
+
+                layout = encode_messages(self.tok, messages, tools, effort,
+                                         [(None,)] * len(images), IMAGE_PLACEHOLDER)
+                spare = self.context - 1 - len(layout) - len(images)
+                if spare < 0:
+                    raise ValueError("images exceed the available context")
+                budget = Image.MAX_IMAGE_PIXELS
+                grids, pixels = [], []
+                for source in images:
+                    grid, image = prepare_image(source, self.vision_config,
+                        public_only=req.get("_remote_image_client", False),
+                        visual_budget=spare + 2, pixel_budget=budget)
+                    spare -= len(grid) - 2
+                    if budget is not None:
+                        budget -= image.shape[-2] * image.shape[-1]
+                    grids.append(grid)
+                    pixels.append(image)
+                ids = encode_messages(self.tok, messages, tools, effort, grids, IMAGE_PLACEHOLDER)
+            else:
+                ids = encode_messages(self.tok, messages, tools, effort)
         except (ValueError, KeyError) as exc:
             raise RequestError(400, str(exc)) from exc
         job = prepare_base(self, dict(req, messages=[{"role": "user", "content": ""}],
@@ -79,7 +114,7 @@ def install_tool_support():
         if len(ids) >= self.context:
             raise RequestError(400, "request exceeds context", "exceed_context_size_error")
         requested = req.get("max_completion_tokens") or req.get("max_tokens") or self.args.max_tokens
-        job.update(ids=ids, max_tokens=min(self.context - len(ids), requested), tool_names=names)
+        job.update(ids=ids, image=pixels, max_tokens=min(self.context - len(ids), requested), tool_names=names)
         return job
 
     def run(self, job, emit, gone):
