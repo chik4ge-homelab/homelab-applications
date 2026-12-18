@@ -1,19 +1,15 @@
 """Run isolated Nano capacity, speed, vision and tool checks on the GPU node."""
 
-import base64
 import json
 import os
 import queue
 import re
 import secrets
-import struct
 import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
-import zlib
 
 URL = "http://127.0.0.1:8000"
 METRICS = queue.Queue()
@@ -54,25 +50,13 @@ def run(name, messages, limit=1, timeout=600, **options):
     return result, prefill, decode
 
 
-def red_image():
-    def chunk(kind, data):
-        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data) & 0xffffffff)
-
-    size = 56
-    raw = (b"\0" + bytes((255, 0, 0)) * size) * size
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", size, size, 8, 2, 0, 0, 0)) +
-           chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
-    return "data:image/png;base64," + base64.b64encode(png).decode()
-
-
 def main():
     global KEY
-    started = time.monotonic()
     KEY = secrets.token_urlsafe(32)
     env = {**os.environ, "LAMQ_API_KEY": KEY, "PYTHONUNBUFFERED": "1"}
     subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version,pcie.link.gen.max,pcie.link.width.max",
                     "--format=csv,noheader"], check=False)
-    server = subprocess.Popen([sys.executable, "/config/serve.py"], env=env, stdout=subprocess.PIPE,
+    server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "serve.py")], env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, bufsize=1)
     threading.Thread(target=pump, args=(server.stdout,), daemon=True).start()
     try:
