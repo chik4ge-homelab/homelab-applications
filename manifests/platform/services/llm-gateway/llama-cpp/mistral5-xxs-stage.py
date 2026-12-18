@@ -1,11 +1,13 @@
 """Stage checksum-verified GGUF weights and runtime on node-local storage."""
 import hashlib
+import os
 import tarfile
 from pathlib import Path
 
 SOURCE = Path("/bench")
 DEST = Path("/scratch")
-RUNTIME_SHA = "400307414e3014f0a68cf2e01759b846b370285426f8e6ca55de85b08f3c6726"
+CACHE = Path("/kv-cache/mistral5-xxs-autosave-v1")
+RUNTIME_SHA = "5fe89f0d4da7ba40f0b3030f8204508df912890eedd3027fd79c40891e8f875b"
 MODELS = (
     ("text-fixed.gguf", "64e302ca6f76eb544ea6624c112be97c889dadda679cdf57fac2fdbd2c676cb9"),
     ("vision-q8.gguf", "00b4f77f1bb4b8833d2390783cd0d46475907240ccc83eda654356f5f93f0a1d"),
@@ -23,7 +25,7 @@ def digest(path):
 def main():
     if not (SOURCE / "ready").exists():
         raise RuntimeError("model preparation is incomplete")
-    runtime = SOURCE / "runtime-adaptive-v1.tgz"
+    runtime = SOURCE / "runtime-disk-autosave-v1.tgz"
     if digest(runtime) != RUNTIME_SHA:
         raise ValueError("runtime checksum mismatch")
     (DEST / "runtime").mkdir(exist_ok=True)
@@ -38,6 +40,12 @@ def main():
                 dest.write(chunk)
         if checksum.hexdigest() != expected:
             raise ValueError(f"model checksum mismatch: {name}")
+        # llama.cpp includes file timestamps in its cache compatibility ID.
+        # Use the verified content hash so a new Pod can reuse the same cache.
+        timestamp = int(expected[:8], 16)
+        os.utime(DEST / name, (timestamp, timestamp))
+    CACHE.mkdir(mode=0o700, exist_ok=True)
+    CACHE.chmod(0o700)
     print("staging complete", flush=True)
 
 

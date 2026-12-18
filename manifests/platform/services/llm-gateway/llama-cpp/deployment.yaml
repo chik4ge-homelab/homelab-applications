@@ -20,7 +20,7 @@ spec:
       labels:
         app.kubernetes.io/name: llm-gateway
     spec:
-      terminationGracePeriodSeconds: 120
+      terminationGracePeriodSeconds: 600
       priorityClassName: gpu-priority
       nodeSelector:
         kubernetes.io/hostname: k8s-w-edelweiss
@@ -55,6 +55,8 @@ spec:
               readOnly: true
             - name: scratch
               mountPath: /scratch
+            - name: kv-cache
+              mountPath: /kv-cache
       containers:
         - name: mistral5-gguf
           image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
@@ -92,7 +94,16 @@ spec:
             - -tb
             - "8"
             - --cache-ram
-            - "0"
+            - "1536"
+            - --cache-disk
+            - /kv-cache/mistral5-xxs-autosave-v1
+            - --cache-disk-max-size
+            - "24576"
+            - --cache-disk-min-tokens
+            - "1024"
+            - --ctx-checkpoints
+            - "4"
+            - --metrics
             - --load-mode
             - none
             - --moe-cache-mib
@@ -121,6 +132,8 @@ spec:
             - --port
             - "8000"
           env:
+            - name: LLAMA_PROMPT_DISK_AUTOSAVE
+              value: "1"
             - name: LLAMA_NEMO_ADAPTIVE_MTP
               value: "1"
             - name: GGML_CUDA_NEMO_INDEXER_MMA
@@ -145,6 +158,8 @@ spec:
             - name: scratch
               mountPath: /scratch
               readOnly: true
+            - name: kv-cache
+              mountPath: /kv-cache
           resources:
             requests:
               cpu: "2"
@@ -191,3 +206,6 @@ spec:
         - name: scratch
           emptyDir:
             sizeLimit: 36Gi
+        - name: kv-cache
+          persistentVolumeClaim:
+            claimName: llama-cpp-cache

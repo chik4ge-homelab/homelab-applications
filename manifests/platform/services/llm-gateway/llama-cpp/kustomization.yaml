@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - mistral5-xxs-model-pvc.yaml
   - mistral5-xxs-prepare-job.yaml
+  - mistral5-disk-autosave-upload-job.yaml
   - deployment.yaml
   - externalsecret.yaml
   - httproute.yaml

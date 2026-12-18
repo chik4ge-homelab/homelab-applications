@@ -32,6 +32,29 @@ The server keeps MTP enabled throughout. The benchmark can be run with
 `scripts/benchmark-mistral5-gguf.py --long` and `--long-image-only` against
 the server's HTTP port. Set `LLAMA_API_KEY` when authentication is required.
 
+## Persistent prompt cache
+
+The server saves completed prompts of at least 1,024 tokens to the
+`llama-cpp-cache` Ceph PVC under `mistral5-xxs-autosave-v1`. Similar
+conversations reuse the last snapshot until they grow by more than 8,192
+tokens. The server also saves on RAM eviction and graceful shutdown. A crash
+can lose changes made since the last snapshot. The disk cache is capped at
+24 GiB, with older entries evicted. It contains prompt tokens and must be
+protected as sensitive data.
+
+The RAM cache is bounded to 1,536 MiB and the context checkpoint count to four
+to leave room within the 32 GiB pod limit. Saving and restoring large states
+is synchronous and can delay other requests. Staged model timestamps are
+derived from verified hashes so the compatibility check survives Pod
+replacement. Change the cache subdirectory version when changing the runtime
+or its state format. Cache metrics are available through the authenticated
+`/metrics` endpoint as `llamacpp:prompt_cache_disk_*`.
+
+On a local RTX 5070 Ti, a 261,930-token prompt produced a 1,037 MiB cache
+file. After a forced process kill and restart, 261,926 tokens were reused.
+An image prompt also survived a forced restart and returned the expected
+color. These tests do not measure Ceph write latency.
+
 ## Earlier LookAtMyQuant results
 
 The LookAtMyQuant 24GB mixed bundle was tested on `k8s-w-edelweiss`
@@ -158,13 +181,15 @@ over Ceph. Startup therefore copies approximately 30 GiB.
 The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`,
 `scripts/mistral5-llama-recurrent.patch`, `scripts/mistral5-llama-sparse.patch`,
 `scripts/mistral5-llama-indexer-mma.patch` and
-`scripts/mistral5-llama-adaptive-mtp.patch`.
+`scripts/mistral5-llama-adaptive-mtp.patch`, plus
+`scripts/mistral5-llama-disk-autosave.patch`.
 The script requires CUDA 13.1, CMake, Git and a C++ compiler. The PVC contains
-the verified `runtime-adaptive-v1.tgz` artifact and retains
+the verified `runtime-disk-autosave-v1.tgz` artifact and retains
+`runtime-adaptive-v1.tgz`,
 `runtime-indexer-mma-v1.tgz`, `runtime-sparse-avx2-v1.tgz` and
 `runtime-avx2.tgz` for rollback. To recover
 a new PVC, build the archive and stream it into the running preparation Job's
-`/bench/runtime-adaptive-v1.tgz`.
+`/bench/runtime-disk-autosave-v1.tgz`.
 A rebuilt archive can have a different SHA-256 and size. Update the pinned
 checksum in the preparation and staging scripts and the size in the preparation
 script, then use a new Job name before syncing. Staging checks the model and
