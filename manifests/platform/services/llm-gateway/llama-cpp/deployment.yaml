@@ -93,6 +93,8 @@ spec:
             - "8"
             - --cache-ram
             - "0"
+            - --load-mode
+            - none
             - --moe-cache-mib
             - "768"
             - --moe-cache-cpu-share
