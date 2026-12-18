@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: mistral5-gguf-gpu-benchmark-v2
+  name: mistral5-gguf-gpu-benchmark-v3
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
@@ -24,6 +24,8 @@ spec:
           image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
           command: ["python", "/config/mistral5-gguf-benchmark.py"]
           env:
+            - name: GGML_CUDA_DISABLE_GRAPHS
+              value: "1"
             - name: LD_LIBRARY_PATH
               value: /bench/runtime/llama:/usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib
             - name: PYTHONUNBUFFERED
