@@ -1,0 +1,23 @@
+lookatmyquant[cuda] @ https://github.com/ShinMegamiBoson/lookatmyquant/archive/84b9ff3de988d744274f9bc5318c469c1c209e86.tar.gz
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+h11==0.16.0
+hf-xet==1.8.2
+httpcore==1.0.9
+httpx==0.29.0
+huggingface-hub==1.33.0
+markdown-it-py==4.4.0
+mdurl==0.1.2
+pydantic==2.14.4
+pydantic-core==2.50.5
+regex==2026.12.10
+rich==15.0.0
+safetensors==0.8.0
+shellingham==1.5.4
+tokenizers==0.23.3
+tqdm==4.70.2
+transformers==5.16.1
+typer==0.29.4
+typing-inspection==0.4.5
