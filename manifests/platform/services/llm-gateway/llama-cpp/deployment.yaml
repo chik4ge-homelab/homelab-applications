@@ -102,7 +102,7 @@ spec:
             - --spec-type
             - draft-mtp
             - --spec-draft-n-max
-            - "2"
+            - "3"
             - --spec-draft-n-ubatch
             - "128"
             - --spec-draft-type-k
@@ -121,6 +121,8 @@ spec:
             - --port
             - "8000"
           env:
+            - name: GGML_CUDA_NEMO_INDEXER_MMA
+              value: "1"
             - name: LLAMA_NEMO_SPARSE
               value: "1"
             - name: LLAMA_NEMO_SPARSE_PREFILL

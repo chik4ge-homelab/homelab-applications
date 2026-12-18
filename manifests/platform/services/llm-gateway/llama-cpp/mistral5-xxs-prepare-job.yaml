@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: mistral5-xxs-prepare-cache-v2
+  name: mistral5-xxs-prepare-cache-v3
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
