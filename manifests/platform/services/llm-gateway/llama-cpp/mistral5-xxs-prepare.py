@@ -14,7 +14,7 @@ import urllib.request
 ROOT = Path("/bench")
 REVISION = "2e0a5d2a721596ef40c397bfe0aa0722b4920a2c"
 REPO = "magnitudedev/NemoChonk-Nano-95B-A7B-Preview-GGUF"
-RUNTIME_SHA = "1bd7dfa2002a3347cea14e5444ce256e6bf85662ce91e86ef74225095fa30583"
+RUNTIME_SHA = "741473eca3cb57007faaa2ef2db52f893a180ba9791dc85dbc84da7ec2b14e74"
 FILES = (
     ("IQ2_XXS/NemoChonk-Nano-95B-A7B-Preview-IQ2_XXS.gguf", "text.gguf",
      30107860992, "b65980b4f6b6bf2ab3530337dbf90b226e6e29c3fc4749d71fd3db54a8e3c188"),
@@ -105,9 +105,16 @@ def download(remote, name, size, sha):
 
 def main():
     ROOT.mkdir(exist_ok=True)
+    expected = (("text-fixed.gguf", 29966200832), ("vision-q8.gguf", 1777922048),
+                ("runtime-avx2.tgz", 121845070))
+    if (ROOT / "ready").exists() and all(
+            (ROOT / name).exists() and (ROOT / name).stat().st_size == size for name, size in expected):
+        print("comparison files already prepared", flush=True)
+        return
+    (ROOT / "ready").unlink(missing_ok=True)
     for entry in FILES:
         download(*entry)
-    archive = ROOT / "runtime.tgz"
+    archive = ROOT / "runtime-avx2.tgz"
     while not archive.exists():
         time.sleep(5)
     if digest(archive) != RUNTIME_SHA:
@@ -123,8 +130,6 @@ def main():
                     str(ROOT / "vision-bf16.gguf"), str(ROOT / "vision-q8.gguf")], env=env, check=True)
     (ROOT / "ready").touch()
     print("comparison files ready", flush=True)
-    while True:
-        time.sleep(3600)
 
 
 if __name__ == "__main__":

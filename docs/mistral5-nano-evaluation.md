@@ -33,7 +33,7 @@ requires host-to-device expert transfers. At long contexts the KV cache also
 reduces available GPU memory. The measurements do not establish broad model
 quality or real-image accuracy beyond the smoke tests.
 
-## Runtime and delivery
+## Previous runtime and delivery
 
 The pinned LookAtMyQuant runtime and the local optimizations are in
 `manifests/platform/services/llm-gateway/llama-cpp/mistral5-nano`.
@@ -75,4 +75,59 @@ A resident configuration with one expert layer on the GPU started at
 7,752 MiB, then failed on the first inference with CUDA out of memory.
 Disabling CUDA graphs still failed during MTP flash attention allocation.
 No successful throughput result was obtained on the 3060 Ti, so this
-backend was not deployed. The LookAtMyQuant runtime remains in production.
+backend was not deployed. That IQ2_M configuration was not deployed.
+
+## Selected GGUF runtime on the RTX 3060 Ti
+
+The selected model is the third-party
+[IQ2_XXS GGUF](https://huggingface.co/magnitudedev/NemoChonk-Nano-95B-A7B-Preview-GGUF)
+of [Mistral 5 Nano Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview).
+The original LookAtMyQuant bundle remains on its PVCs for rollback. The
+existing public model identifier is retained for client compatibility.
+
+The selected llama.cpp configuration uses a 768 MiB GPU expert cache, 640-token
+prefill microbatches, 128-token MTP microbatches, draft depth 2, Q4_0 KV, a CPU
+vision projector and 262,144 context. The pod is limited to 32 GiB RAM and one
+8,192 MiB GPU. GPU usage was 7,665 MiB at startup and 7,735 MiB during the
+long-context run.
+
+| Synthetic test | Measured result |
+| --- | ---: |
+| Prefill, 4,100 tokens | 874.0 tok/s |
+| Prefill, 16,388 tokens | 892.1 tok/s |
+| Prefill, 65,540 tokens | 769.8 tok/s |
+| Prefill, 261,930 tokens | 503.6 tok/s |
+| Decode, 1,024 tokens after a short prompt | 56.2 tok/s |
+| Decode, 128 tokens after 261,930 tokens | 27.6 tok/s |
+| MTP acceptance, short / long | 672/701 / 82/90 |
+
+The 1,000 tok/s prefill target remains unmet. The 50 tok/s decode target was
+met for short prompts and missed after the long prompt. The long test used
+repeated synthetic text, so real prompts can have different throughput and
+draft acceptance. Image and tool smoke tests passed on the GGUF backend.
+This does not establish general model quality.
+
+The first GGUF comparison at a 256-token microbatch achieved 720/738 tok/s
+at 4K/16K and 54.5 tok/s short decode. A 512-token microbatch improved short
+prefill to approximately 893 tok/s but ran out of VRAM in the MTP context
+at approximately 204K tokens. The independently bounded draft microbatch
+used above completed the 256K test. Larger target microbatches also caused
+CUDA allocation failures. The exact benchmark manifests and scripts are in
+Git commits `3c1a2c9f`, `a3e35a73`, `3d8a1b9a` and `4af2673f`.
+
+## GGUF preparation and recovery
+
+The model preparation Job downloads pinned, checksummed source files and
+converts the unsupported scale layout and vision tensors to GGUF types
+supported by llama.cpp. The Deployment stages checksum-verified weights and
+runtime from the Ceph PVC to node-local ephemeral storage, avoiding inference
+over Ceph. Startup therefore copies approximately 30 GiB.
+
+The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`
+and `scripts/mistral5-llama-recurrent.patch`. The script requires CUDA 13.1,
+CMake, Git and a C++ compiler. The existing PVC contains the verified
+`runtime-avx2.tgz` artifact. To recover a new PVC, build the archive and
+stream it into the running preparation Job's `/bench/runtime-avx2.tgz`.
+A rebuilt archive can have a different SHA-256. In that case update the pinned
+runtime checksum in the preparation and staging scripts and use a new Job
+name before syncing. The prepared model hashes are checked during staging.

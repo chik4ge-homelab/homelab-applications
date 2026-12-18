@@ -1,32 +1,43 @@
-"""Stage the verified runtime and prepared models on node-local storage."""
+"""Stage checksum-verified GGUF weights and runtime on node-local storage."""
 import hashlib
-import shutil
 import tarfile
 from pathlib import Path
 
 SOURCE = Path("/bench")
 DEST = Path("/scratch")
 RUNTIME_SHA = "741473eca3cb57007faaa2ef2db52f893a180ba9791dc85dbc84da7ec2b14e74"
+MODELS = (
+    ("text-fixed.gguf", "64e302ca6f76eb544ea6624c112be97c889dadda679cdf57fac2fdbd2c676cb9"),
+    ("vision-q8.gguf", "00b4f77f1bb4b8833d2390783cd0d46475907240ccc83eda654356f5f93f0a1d"),
+)
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(8 << 20):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def main():
-    assert (SOURCE / "ready").exists(), "preparation incomplete"
+    if not (SOURCE / "ready").exists():
+        raise RuntimeError("model preparation is incomplete")
     runtime = SOURCE / "runtime-avx2.tgz"
-    digest = hashlib.sha256()
-    with runtime.open("rb") as stream:
-        while chunk := stream.read(8 << 20):
-            digest.update(chunk)
-    if digest.hexdigest() != RUNTIME_SHA:
+    if digest(runtime) != RUNTIME_SHA:
         raise ValueError("runtime checksum mismatch")
     (DEST / "runtime").mkdir(exist_ok=True)
     with tarfile.open(runtime) as archive:
         archive.extractall(DEST / "runtime", filter="data")
-    for name, size in (("text-fixed.gguf", 29966200832), ("vision-q8.gguf", 1777922048)):
-        source = SOURCE / name
-        if source.stat().st_size != size:
-            raise ValueError(f"unexpected size: {name}")
+    for name, expected in MODELS:
         print(f"staging {name}", flush=True)
-        shutil.copyfile(source, DEST / name)
+        checksum = hashlib.sha256()
+        with (SOURCE / name).open("rb") as source, (DEST / name).open("wb") as dest:
+            while chunk := source.read(8 << 20):
+                checksum.update(chunk)
+                dest.write(chunk)
+        if checksum.hexdigest() != expected:
+            raise ValueError(f"model checksum mismatch: {name}")
     print("staging complete", flush=True)
 
 

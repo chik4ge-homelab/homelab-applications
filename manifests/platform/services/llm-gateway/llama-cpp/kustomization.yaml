@@ -1,9 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - mistral5-xxs-prepare.yaml
-  - mistral5-xxs-benchmark-job.yaml
-  - mistral5-xxs-midbatch-job.yaml
+  - mistral5-xxs-model-pvc.yaml
+  - mistral5-xxs-prepare-job.yaml
   - deployment.yaml
   - externalsecret.yaml
   - httproute.yaml
@@ -19,15 +18,8 @@ resources:
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
-  - name: mistral5-xxs-midbatch
+  - name: mistral5-xxs-runtime
     files:
-      - mistral5-xxs-midbatch.py
-      - mistral5-xxs-tuning.py
-      - mistral5-xxs-benchmark.py
-      - mistral5-xxs-stage.py
-  - name: mistral5-xxs-benchmark
-    files:
-      - mistral5-xxs-benchmark.py
       - mistral5-xxs-stage.py
   - name: mistral5-xxs-prepare
     files:
