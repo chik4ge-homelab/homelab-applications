@@ -10,7 +10,6 @@ resources:
   - mistral5-nano-cache-job.yaml
   - mistral5-nano-vision-cache-job.yaml
   - mistral5-nano-mtp-cache-job.yaml
-  - mistral5-nano-benchmark-job.yaml
   - mistral5-nano-preflight-job.yaml
   - service.yaml
   - networkpolicy.yaml
