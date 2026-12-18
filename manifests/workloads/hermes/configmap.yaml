@@ -41,7 +41,7 @@ data:
           "models": [
             {
               "id": "mistral-5-nano-lamq-24gb",
-              "name": "Mistral 5 Nano 24GB via LookAtMyQuant",
+              "name": "Mistral 5 Nano IQ2_XXS",
               "reasoning": false,
               "input": ["text", "image"],
               "contextWindow": 262144,

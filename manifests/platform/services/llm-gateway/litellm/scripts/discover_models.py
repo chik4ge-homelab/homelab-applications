@@ -8,7 +8,6 @@ import urllib.request
 
 UPSTREAM_MODELS_URL = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1/models"
 EXPECTED_MODEL_ID = "mistral-5-nano-lamq-24gb"
-LEGACY_MODEL_ID = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
 UPSTREAM_API_BASE = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1"
 JULIA_API_BASE = "http://julia-systemone-api.llm-gateway.svc.cluster.local:8080/v1"
 JULIA_API_KEY_PLACEHOLDER = "systemone-only-no-chat-endpoint"
@@ -69,21 +68,6 @@ def build_config(model_ids: list[str]) -> dict:
         }
         for model_id in model_ids
     ]
-    # Preserve existing client model names while routing to the new backend.
-    if EXPECTED_MODEL_ID in model_ids:
-        model_list.append({
-            "model_name": LEGACY_MODEL_ID,
-            "litellm_params": {
-                "model": f"openai/{EXPECTED_MODEL_ID}",
-                "api_base": UPSTREAM_API_BASE,
-                "api_key": "os.environ/STRATA_API_KEY",
-            },
-            "model_info": {
-                "mode": "chat",
-                "max_input_tokens": MAX_INPUT_TOKENS,
-                "max_output_tokens": MAX_OUTPUT_TOKENS,
-            },
-        })
     model_list.append(
         {
             "model_name": "julia-1",
