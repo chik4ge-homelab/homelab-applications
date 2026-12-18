@@ -7,7 +7,9 @@ import torch
 import runtime_cuda.mistral5.model as nano_model
 import runtime_cuda.mistral5.packed_runtime as packed
 from runtime_cuda.server import main
+from decode_window import configure_mtp_depth
 from kv import install_compact_kv
+from prefill_ops import install_grouped_prefill
 from streaming import install_bulk_streaming
 from tools import install_tool_support
 from vision import install_lazy_vision
@@ -83,6 +85,7 @@ def log_generation_stats():
 
 def configure_cache():
     torch.set_num_threads(int(os.environ.get("M5_CPU_THREADS", "4")))
+    configure_mtp_depth()
     capacity = int(os.environ.get("M5_EXPERT_CACHE_BYTES", "0"))
     if capacity < 0:
         raise ValueError("M5_EXPERT_CACHE_BYTES must be non-negative")
@@ -103,6 +106,7 @@ def configure_cache():
     if os.environ.get("M5_FAST_OPS") == "1":
         from fast_ops import install_fast_ops
         install_fast_ops()
+    install_grouped_prefill()
     dma = None
     if os.environ.get("M5_DIRECT_DMA") == "1":
         from dma import HostDMA
@@ -111,7 +115,8 @@ def configure_cache():
     original = nano_model.M5PackedRuntime
 
     def bounded_runtime(*args, **kwargs):
-        return original(*args, **kwargs, resident=False, cache_bytes=capacity)
+        kwargs.update(resident=False, cache_bytes=capacity)
+        return original(*args, **kwargs)
 
     nano_model.M5PackedRuntime = bounded_runtime
 

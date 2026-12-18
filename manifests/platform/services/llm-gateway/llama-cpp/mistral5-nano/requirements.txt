@@ -1,4 +1,4 @@
-lookatmyquant[cuda] @ https://github.com/ShinMegamiBoson/lookatmyquant/archive/84b9ff3de988d744274f9bc5318c469c1c209e86.tar.gz
+lookatmyquant[cuda] @ https://github.com/ShinMegamiBoson/lookatmyquant/archive/e453d8527d7cd88a0bd65c47aeb2a4482f35f3cb.tar.gz
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0

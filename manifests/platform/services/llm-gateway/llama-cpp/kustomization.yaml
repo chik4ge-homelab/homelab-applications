@@ -6,6 +6,8 @@ resources:
   - httproute.yaml
   - pvc.yaml
   - qwen4-strata-pvc.yaml
+  - mistral5-nano-24-cache-pvc.yaml
+  - mistral5-nano-24-cache-job.yaml
   - mistral5-nano-cache-pvc.yaml
   - mistral5-nano-cache-job.yaml
   - mistral5-nano-vision-cache-job.yaml
@@ -14,6 +16,10 @@ resources:
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
+  - name: mistral5-nano-24-cache
+    files:
+      - mistral5-nano-cache.py
+      - mistral5-nano-24-cache.py
   - name: mistral5-nano-cache
     files:
       - mistral5-nano-cache.py
@@ -22,8 +28,11 @@ configMapGenerator:
       - mistral5-nano/serve.py
       - mistral5-nano/tools.py
       - mistral5-nano/kv.py
+      - mistral5-nano/decode_window.py
       - mistral5-nano/streaming.py
       - mistral5-nano/fast_ops.py
+      - mistral5-nano/prefill_ops.py
+      - mistral5-nano/prefill_kernel.py
       - mistral5-nano/dma.py
       - mistral5-nano/benchmark.py
       - mistral5-nano/vision.py

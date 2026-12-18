@@ -4,6 +4,7 @@ COPY requirements.txt /opt/mistral5-nano/requirements.txt
 RUN python -m pip install --break-system-packages --no-cache-dir \
     -r /opt/mistral5-nano/requirements.txt
 
-COPY serve.py tools.py kv.py streaming.py vision.py /opt/mistral5-nano/
+COPY serve.py tools.py kv.py streaming.py vision.py dma.py fast_ops.py \
+    decode_window.py prefill_ops.py prefill_kernel.py /opt/mistral5-nano/
 ENV PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "/opt/mistral5-nano/serve.py"]

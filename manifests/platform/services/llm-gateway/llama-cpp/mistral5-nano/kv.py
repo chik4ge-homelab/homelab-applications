@@ -1,5 +1,7 @@
 """Store Nano's FP8-rounded attention and indexer keys compactly."""
 
+import os
+
 import torch
 
 BLOCK = 128
@@ -72,6 +74,10 @@ def install_compact_kv():
     initialize = FastDecodeEngine.__init__
 
     def bounded_graph(self, model, capacity, *, capture=True):
-        initialize(self, model, capacity, capture=capture and capacity <= 32768)
+        graphs = capacity <= 32768 or os.environ.get("M5_DECODE_GRAPHS") == "1"
+        initialize(self, model, capacity, capture=capture and graphs)
 
     FastDecodeEngine.__init__ = bounded_graph
+
+    from decode_window import install_decode_window
+    install_decode_window()

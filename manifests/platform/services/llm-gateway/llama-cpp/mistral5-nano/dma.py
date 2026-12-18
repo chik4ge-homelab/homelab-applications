@@ -47,10 +47,19 @@ class HostDMA:
         self.owners.clear()
         self.bases.clear()
 
-    def copy(self, dest, sample, experts, size, stream):
+    def can_copy(self, sample):
         base = sample.untyped_storage().data_ptr()
-        if not self.enabled or base not in self.bases:
+        return self.enabled and base in self.bases
+
+    def copy_bytes(self, dest, source, size, stream):
+        error = self.cuda.cudaMemcpyAsync(dest, source, size, 1, stream.cuda_stream)
+        if error:
+            raise RuntimeError(f"cudaMemcpyAsync failed ({error})")
+
+    def copy(self, dest, sample, experts, size, stream):
+        if not self.can_copy(sample):
             return False
+        base = sample.untyped_storage().data_ptr()
         first = 0
         for stop in range(1, len(experts) + 1):
             if stop < len(experts) and experts[stop] == experts[stop - 1] + 1:
