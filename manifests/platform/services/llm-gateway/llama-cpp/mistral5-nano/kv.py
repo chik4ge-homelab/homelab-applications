@@ -72,7 +72,6 @@ def install_compact_kv():
     initialize = FastDecodeEngine.__init__
 
     def bounded_graph(self, model, capacity, *, capture=True):
-        # Graph-private pools reserve additional memory at long context.
         initialize(self, model, capacity, capture=capture and capacity <= 32768)
 
     FastDecodeEngine.__init__ = bounded_graph
