@@ -124,11 +124,13 @@ runtime from the Ceph PVC to node-local ephemeral storage, avoiding inference
 over Ceph. Startup therefore copies approximately 30 GiB.
 
 The runtime build is pinned by `scripts/build-mistral5-gguf-runtime.sh`,
-`scripts/mistral5-llama-recurrent.patch` and `scripts/mistral5-llama-sparse.patch`.
+`scripts/mistral5-llama-recurrent.patch`, `scripts/mistral5-llama-sparse.patch`
+and `scripts/mistral5-llama-indexer-mma.patch`.
 The script requires CUDA 13.1, CMake, Git and a C++ compiler. The PVC contains
-the verified `runtime-sparse-avx2-v1.tgz` artifact and retains the previous
-`runtime-avx2.tgz` for rollback. To recover a new PVC, build the archive and
-stream it into the running preparation Job's `/bench/runtime-sparse-avx2-v1.tgz`.
+the verified `runtime-indexer-mma-v1.tgz` artifact and retains
+`runtime-sparse-avx2-v1.tgz` and `runtime-avx2.tgz` for rollback. To recover
+a new PVC, build the archive and stream it into the running preparation Job's
+`/bench/runtime-indexer-mma-v1.tgz`.
 A rebuilt archive can have a different SHA-256 and size. Update the pinned
 checksum in the preparation and staging scripts and the size in the preparation
 script, then use a new Job name before syncing. Staging checks the model and
@@ -160,7 +162,7 @@ contexts, so throughput and MTP acceptance depend on the actual prompt.
 
 ## Sparse attention and MTP cache update
 
-The current deployment gathers the selected KV rows for decoding, compacts
+The deployment at `004dc604` gathers the selected KV rows for decoding, compacts
 prefill attention at long contexts, and skips draft attention and FFN work
 when only the draft KV cache is needed. The model, 32 GiB pod limit, 8 GiB GPU,
 262,144-token context, image projector and MTP depth 2 are unchanged.
@@ -188,3 +190,33 @@ because it showed no gain. Project Maya's native engine was tested locally
 with a converted model and Q8 KV. It measured 693 tok/s prefill and 74.9 tok/s
 decode at 256K. The conversion, KV format and GPU differ from production,
 so those figures cannot be treated as RTX 3060 Ti results.
+
+## Tensor Core indexer and MTP depth 3
+
+The deployment at `7bbe6185` enables a CUDA Tensor Core implementation for
+the four-head Q4_0 indexer and uses three draft tokens. The indexer converts
+queries to FP16 for matrix multiplication. Its results can differ near selection
+boundaries. Eight local text smoke tests returned the expected answers with
+both implementations. This is a limited check of model quality.
+
+| Synthetic test on the RTX 3060 Ti | Measured result |
+| --- | ---: |
+| Prefill, 4,100 tokens | 1,018.5 tok/s |
+| Prefill, 16,388 tokens | 1,053.9 tok/s |
+| Prefill, 65,540 tokens | 982.1 tok/s |
+| Prefill, 261,930 tokens | 813.5 tok/s |
+| Decode, 1,024 tokens after a short prompt | 84.0 tok/s |
+| Decode, 128 tokens after 261,930 tokens | 51.3 tok/s |
+| MTP acceptance, short / long | 752/813 / 93/102 |
+
+The image and tool-call smoke tests passed. Sampled GPU memory reached
+7,801 MiB of 8,192 MiB. At 256K, decode met the 50 tok/s target and prefill
+remained below the 1,000 tok/s target. The long test used repeated synthetic
+text. Run `scripts/benchmark-mistral5-gguf.py --long-image-only` to test
+image input near the context limit.
+
+The near-limit image test used 261,530 input tokens, including a red image.
+It returned “Red.” Prefill was 662.7 tok/s and decode was 28.8 tok/s over
+65 output tokens, with 34 of 90 draft tokens accepted. Both speed targets
+were missed on this input. The image request used chat formatting and a
+different generated answer from the synthetic text benchmark above.

@@ -1,0 +1,99 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 79ca8d5..596cc06 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -16,4 +16,5 @@
+ #include <cmath>
+ #include <cstring>
++#include <cstdlib>
+ #include <fstream>
+ #include <iomanip>
+@@ -2015,4 +2016,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     std::vector<int32_t> verify_h_rows;
+
++    bool adaptive = false;
++    std::vector<int32_t> draft_limit;
++    std::vector<int32_t> last_draft_count;
++    std::vector<std::vector<float>> accept_rates;
++    std::vector<int32_t> draft_rounds;
++
+     std::vector<int>                i_last;
+     std::vector<std::vector<float>> chain_h;
+@@ -2091,4 +2098,11 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         this->n_max = this->params.n_max;
+
++        const char * adaptive_env = std::getenv("LLAMA_NEMO_ADAPTIVE_MTP");
++        adaptive = adaptive_env && adaptive_env[0] == '1';
++        draft_limit.assign(n_seq, 1);
++        last_draft_count.assign(n_seq, 0);
++        accept_rates.assign(n_seq, std::vector<float>(this->params.n_max, 0.75f));
++        draft_rounds.assign(n_seq, 0);
++
+         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
+
+@@ -2133,4 +2147,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+
+     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
++        draft_limit[seq_id] = 1;
++        last_draft_count[seq_id] = 0;
++        draft_rounds[seq_id] = 0;
++        std::fill(accept_rates[seq_id].begin(), accept_rates[seq_id].end(), 0.75f);
+         // reset here rather than per round, or two identical requests differ
+         common_sampler_reset(smpls[seq_id].get());
+@@ -2318,4 +2336,28 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             n_drafting++;
+             drafting[seq_id] = true;
++            last_draft_count[seq_id] = 0;
++            if (adaptive) {
++                const int32_t max_len = dparams[seq_id].n_max > 0
++                    ? std::min(params.n_max, dparams[seq_id].n_max) : params.n_max;
++                float prefix_rate = 1.0f;
++                float expected = 1.0f;
++                float best_score = -1.0f;
++                int32_t best_len = 1;
++                for (int32_t i = 0; i < max_len; ++i) {
++                    prefix_rate *= accept_rates[seq_id][i];
++                    expected += prefix_rate;
++                    // Estimate output tokens per unit of target and draft work.
++                    const float score = expected / (1.0f + 0.5f * (i + 1));
++                    if (score > best_score) {
++                        best_score = score;
++                        best_len = i + 1;
++                    }
++                }
++                // Occasionally test one additional position as the text changes.
++                if (++draft_rounds[seq_id] % 16 == 0 && best_len < max_len) {
++                    ++best_len;
++                }
++                draft_limit[seq_id] = best_len;
++            }
+             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
+             if (!params.probabilistic) {
+@@ -2413,5 +2455,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 }
+
+-                if (params.n_max <= (int) result.size()) {
++                last_draft_count[seq_id] = (int32_t) result.size();
++                int32_t limit = params.n_max;
++                if (adaptive && dp.n_max > 0) {
++                    limit = std::min(limit, dp.n_max);
++                }
++                if (adaptive) {
++                    limit = std::min(limit, draft_limit[seq_id]);
++                }
++                if (limit <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+@@ -2471,4 +2521,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         }
+
++        if (adaptive && last_draft_count[seq_id] > 0) {
++            // Only positions reached by the accepted prefix have an observation.
++            for (int32_t i = 0; i < last_draft_count[seq_id] && i <= n_accepted; ++i) {
++                const float observed = i < n_accepted ? 1.0f : 0.0f;
++                accept_rates[seq_id][i] = 0.85f * accept_rates[seq_id][i] + 0.15f * observed;
++            }
++        }
++
+         const int32_t n_rows = verify_h_rows[seq_id];
+         if (n_rows <= 0) {
