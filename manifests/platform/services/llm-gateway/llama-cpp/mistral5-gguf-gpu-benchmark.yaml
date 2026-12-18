@@ -2,6 +2,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: mistral5-gguf-gpu-benchmark-v1
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 3600
