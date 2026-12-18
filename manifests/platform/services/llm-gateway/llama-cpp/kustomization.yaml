@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - mistral5-xxs-prepare.yaml
   - mistral5-xxs-benchmark-job.yaml
+  - mistral5-xxs-tuning-job.yaml
   - deployment.yaml
   - externalsecret.yaml
   - httproute.yaml
@@ -18,6 +19,11 @@ resources:
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
+  - name: mistral5-xxs-tuning
+    files:
+      - mistral5-xxs-tuning.py
+      - mistral5-xxs-benchmark.py
+      - mistral5-xxs-stage.py
   - name: mistral5-xxs-benchmark
     files:
       - mistral5-xxs-benchmark.py

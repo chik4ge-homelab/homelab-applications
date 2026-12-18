@@ -1,0 +1,89 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mistral5-xxs-tuning-v2
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 7200
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      priorityClassName: gpu-priority
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      runtimeClassName: nvidia
+      tolerations:
+        - key: chik4ge.me/gpu
+          operator: Equal
+          value: "true"
+          effect: PreferNoSchedule
+      initContainers:
+        - name: stage
+          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+          command: ["python", "/config/mistral5-xxs-stage.py"]
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: bench
+              mountPath: /bench
+              readOnly: true
+            - name: scratch
+              mountPath: /scratch
+      containers:
+        - name: benchmark
+          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+          command: ["python", "/config/mistral5-xxs-tuning.py"]
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: LD_LIBRARY_PATH
+              value: /scratch/runtime/llama:/usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib
+          resources:
+            requests:
+              cpu: "2"
+              memory: 32Gi
+              ephemeral-storage: 36Gi
+              nvidia.com/gpu: "1"
+            limits:
+              memory: 32Gi
+              ephemeral-storage: 38Gi
+              nvidia.com/gpu: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: scratch
+              mountPath: /scratch
+      volumes:
+        - name: config
+          configMap:
+            name: mistral5-xxs-tuning
+        - name: bench
+          persistentVolumeClaim:
+            claimName: mistral5-xxs-benchmark
+            readOnly: true
+        - name: scratch
+          emptyDir:
+            sizeLimit: 36Gi
