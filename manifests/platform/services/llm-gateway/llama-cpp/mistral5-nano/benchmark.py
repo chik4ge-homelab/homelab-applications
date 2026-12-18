@@ -119,6 +119,10 @@ def main():
             run("capacity_256k", [{"role": "user", "content": "Reply with OK."}], 262100, timeout=180)
         except (OSError, ValueError, KeyError) as error:
             report("capacity_256k", error=str(error))
+        if os.environ.get("M5_BENCH_SHORT") == "1":
+            for n in (4096, 16384):
+                run(f"prefill_{n}", [{"role": "user", "content": "sample " * n + "Reply OK."}])
+            return
         speed = 0
         for n in (4096, 16384, 65536):
             _, speed, _ = run(f"prefill_{n}", [{"role": "user", "content": "sample " * n + "Reply OK."}])

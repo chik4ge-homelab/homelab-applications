@@ -8,6 +8,7 @@ import runtime_cuda.mistral5.model as nano_model
 import runtime_cuda.mistral5.packed_runtime as packed
 from runtime_cuda.server import main
 from decode_window import configure_mtp_depth
+from expert_lru import install_expert_lru
 from kv import install_compact_kv
 from mixed_prefill import install_mixed_prefill
 from streaming import install_bulk_streaming
@@ -117,6 +118,7 @@ def configure_cache():
         dma = HostDMA()
     install_mixed_prefill()
     install_bulk_streaming(dma)
+    install_expert_lru(dma)
     original = nano_model.M5PackedRuntime
 
     def bounded_runtime(*args, **kwargs):

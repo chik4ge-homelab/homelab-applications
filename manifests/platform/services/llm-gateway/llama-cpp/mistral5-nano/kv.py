@@ -59,8 +59,12 @@ def install_compact_kv():
             x = pack(x)
         return append(self, key, x)
 
-    def compact_index(q, keys, *args):
-        return index_topk(q, unpack(keys, torch.float32), *args)
+    def compact_index(q, keys, weights, columns, topk):
+        keys = unpack(keys, torch.float32)
+        if os.environ.get("M5_STABLE_INDEX") == "1" and q.is_cuda and keys.size(1) >= 8192:
+            from stable_index import index
+            return index(q, keys, weights, columns, topk, arch._attention_tiles)
+        return index_topk(q, keys, weights, columns, topk)
 
     def compact_attention(q, k, v, *args):
         columns, indices = args
