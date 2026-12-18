@@ -129,6 +129,10 @@ spec:
           ports:
             - name: llama-http
               containerPort: 8000
+          volumeMounts:
+            - name: scratch
+              mountPath: /scratch
+              readOnly: true
           resources:
             requests:
               cpu: "2"
