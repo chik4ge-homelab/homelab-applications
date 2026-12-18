@@ -157,3 +157,34 @@ a structured `get_weather` call. GPU memory usage was observed at 7,797 MiB
 during prefill. The 1,000 tok/s prefill target and the 50 tok/s decode target
 at 256K remain unmet. The benchmark uses repeated synthetic text for long
 contexts, so throughput and MTP acceptance depend on the actual prompt.
+
+## Sparse attention and MTP cache update
+
+The current deployment gathers the selected KV rows for decoding, compacts
+prefill attention at long contexts, and skips draft attention and FFN work
+when only the draft KV cache is needed. The model, 32 GiB pod limit, 8 GiB GPU,
+262,144-token context, image projector and MTP depth 2 are unchanged.
+
+| Synthetic test on the RTX 3060 Ti | Measured result |
+| --- | ---: |
+| Prefill, 4,100 tokens | 1,004.9 tok/s |
+| Prefill, 16,388 tokens | 1,040.3 tok/s |
+| Prefill, 65,540 tokens | 963.6 tok/s |
+| Prefill, 261,930 tokens | 770.3 tok/s |
+| Decode, 1,024 tokens after a short prompt | 80.6 tok/s |
+| Decode, 128 tokens after 261,930 tokens | 49.4 tok/s |
+| MTP acceptance, short / long | 671/703 / 82/90 |
+
+The red-image and structured tool-call smoke tests passed. GPU memory usage
+was 7,797 MiB in the sampled run. At 256K the measured prefill and decode
+remain below the 1,000 and 50 tok/s targets. These are single runs with
+synthetic prompts, and long-context results may vary with content and draft
+acceptance. The 256K prompt leaves room for the requested output.
+
+The upstream CUDA mask compaction update was also tested locally on an RTX
+5070 Ti. At 256K it measured 1,656 tok/s against 1,663 tok/s for the deployed
+code, with identical generated text on the synthetic test. It was excluded
+because it showed no gain. Project Maya's native engine was tested locally
+with a converted model and Q8 KV. It measured 693 tok/s prefill and 74.9 tok/s
+decode at 256K. The conversion, KV format and GPU differ from production,
+so those figures cannot be treated as RTX 3060 Ti results.

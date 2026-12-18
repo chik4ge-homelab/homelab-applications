@@ -1,0 +1,120 @@
+diff --git a/ggml/src/ggml-cuda/lightning-indexer.cu b/ggml/src/ggml-cuda/lightning-indexer.cu
+index 62eb61c..5523199 100644
+--- a/ggml/src/ggml-cuda/lightning-indexer.cu
++++ b/ggml/src/ggml-cuda/lightning-indexer.cu
+@@ -7,4 +7,5 @@
+ #include "convert.cuh"
+ #include "mma.cuh"
++#include <cstdlib>
+
+ // tokens scored per block by the tile kernel
+@@ -334,4 +335,88 @@ static __global__ void lightning_indexer_kernel_vec(
+ }
+
++// Score four heads for eight queries with tensor cores. Each warp computes a
++// 16-by-16 tile of the flattened (query, head) by key matrix.
++template <ggml_type TYPE_K>
++static __global__ void lightning_indexer_kernel_mma4(
++        const float * Q, const char * K, const float * W, const half * M, float * dst,
++        int64_t n_stream, int64_t n_batch, int64_t n_kv,
++        size_t nb1, size_t nb2, size_t nb3,
++        size_t nbq1, size_t nbq2, size_t nbq3,
++        size_t nbk1, size_t nbk2, size_t nbk3,
++        size_t nbw1, size_t nbw2, size_t nbw3,
++        size_t nbm1, size_t nbm2, size_t nbm3, int64_t nem3) {
++    GGML_UNUSED_VARS(n_stream, nb2, nbk1, nbw2, nbm2);
++    constexpr int D = 128, H = 4, T = 8, K_TILE = 64, THREADS = 256;
++    constexpr int PAD = D + 8, QK_PAD = K_TILE + 8;
++    constexpr int MMA_DIM = 16;
++#if defined(AMD_WMMA_AVAILABLE) || defined(AMD_MFMA_AVAILABLE)
++    using tile_qk = ggml_cuda_mma::tile<MMA_DIM, MMA_DIM, float, ggml_cuda_mma::DATA_LAYOUT_J_MAJOR>;
++#else
++    using tile_qk = ggml_cuda_mma::tile<MMA_DIM, MMA_DIM, float>;
++#endif
++    constexpr ggml_cuda_mma::data_layout layout = ggml_cuda_mma::get_input_data_layout();
++    const int tid = threadIdx.y * WARP_SIZE + threadIdx.x;
++    const int warp = tid / WARP_SIZE;
++    const int start_k = blockIdx.x * K_TILE;
++    const int start_t = blockIdx.y * T;
++    const int stream = blockIdx.z;
++    __shared__ half qs[T*H][PAD];
++    __shared__ half ks[K_TILE][PAD];
++    __shared__ float qks[T*H][QK_PAD];
++
++    for (int i = tid; i < T*H*(D/4); i += THREADS) {
++        const int row = i / (D/4), c4 = i % (D/4);
++        const int t = start_t + row/H, h = row%H;
++        float4 v = make_float4(0, 0, 0, 0);
++        if (t < n_batch) {
++            v = *(const float4 *) ((const char *) Q + h*nbq1 + t*nbq2 + stream*nbq3 + c4*sizeof(float4));
++        }
++        half2 v2[2] = {__floats2half2_rn(v.x, v.y), __floats2half2_rn(v.z, v.w)};
++        ggml_cuda_memcpy_1<sizeof(v2)>(&qs[row][4*c4], v2);
++    }
++    for (int i = tid; i < K_TILE*(D/4); i += THREADS) {
++        const int row = i / (D/4), c4 = i % (D/4);
++        float4 v = make_float4(0, 0, 0, 0);
++        if (start_k + row < n_kv) {
++            const char * k_row = K + (start_k + row)*nbk2 + stream*nbk3;
++            constexpr dequantize_V_t dequantize_k = get_dequantize_V<TYPE_K, float, 4>();
++            dequantize_k(k_row, &v, c4*4);
++        }
++        half2 v2[2] = {__floats2half2_rn(v.x, v.y), __floats2half2_rn(v.z, v.w)};
++        ggml_cuda_memcpy_1<sizeof(v2)>(&ks[row][4*c4], v2);
++    }
++    __syncthreads();
++
++    const int qt = warp / (K_TILE/MMA_DIM);
++    const int kt = warp % (K_TILE/MMA_DIM);
++    tile_qk qk;
++#pragma unroll
++    for (int d = 0; d < D/MMA_DIM; ++d) {
++        ggml_cuda_mma::tile<MMA_DIM, MMA_DIM/2, half2, layout> aq, bk;
++        ggml_cuda_mma::load_generic(aq, (const half2 *) &qs[qt*MMA_DIM][d*MMA_DIM], PAD/2);
++        ggml_cuda_mma::load_generic(bk, (const half2 *) &ks[kt*MMA_DIM][d*MMA_DIM], PAD/2);
++        ggml_cuda_mma::mma(qk, aq, bk);
++    }
++#pragma unroll
++    for (int i = 0; i < qk.ne; ++i) {
++        qks[qt*MMA_DIM + qk.get_i(i)][kt*MMA_DIM + qk.get_j(i)] = qk.x[i];
++    }
++    __syncthreads();
++    for (int i = tid; i < T*K_TILE; i += THREADS) {
++        const int t = start_t + i/K_TILE, key = start_k + i%K_TILE;
++        if (t >= n_batch || key >= n_kv) continue;
++        const float * weights = (const float *) ((const char *) W + t*nbw1 + stream*nbw3);
++        const half * mask = (const half *) ((const char *) M + t*nbm1 + (stream%nem3)*nbm3);
++        float score = 0.0f;
++#pragma unroll
++        for (int h = 0; h < H; ++h) {
++            const float value = qks[(i/K_TILE)*H + h][i%K_TILE];
++            score += fmaxf(value, 0.0f) * weights[h];
++        }
++        float * out = (float *) ((char *) dst + t*nb1 + stream*nb3);
++        out[key] = score + __half2float(mask[key]);
++    }
++}
++
+ // one block scores a tile of K_VECS_PER_BLOCK keys against TOKENS_PER_BLOCK tokens: the keys are
+ // staged in half precision and the queries of every head in float, each thread owns KEYS_PER_THREAD
+@@ -557,4 +642,6 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+     const int cc     = ggml_cuda_info().devices[device].cc;
+
++    const char * nemo_indexer_mma = std::getenv("GGML_CUDA_NEMO_INDEXER_MMA");
++
+     if (n_embd == 128 && n_head == 64) {
+         if ((turing_mma_available(cc) || amd_mfma_available(cc) || amd_wmma_available(cc)) && k->type != GGML_TYPE_F32 && k->type != GGML_TYPE_BF16) {
+@@ -671,4 +758,13 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+             GGML_ABORT("fatal error");
+         }
++    } else if (n_embd == 128 && n_head == 4 && n_batch >= LIGHTNING_INDEXER_TILE_TOKENS &&
++               k->type == GGML_TYPE_Q4_0 && turing_mma_available(cc) &&
++               nemo_indexer_mma && nemo_indexer_mma[0] == '1') {
++        const dim3 block(32, 8);
++        const dim3 grid((n_kv + 63)/64, (n_batch + LIGHTNING_INDEXER_TILE_TOKENS - 1)/LIGHTNING_INDEXER_TILE_TOKENS, n_stream);
++        lightning_indexer_kernel_mma4<GGML_TYPE_Q4_0><<<grid, block, 0, ctx.stream()>>>(
++            q_d, k_d, w_d, m_d, dst_d, n_stream, n_batch, n_kv,
++            nb1, nb2, nb3, nbq1, nbq2, nbq3, nbk1, nbk2, nbk3,
++            nbw1, nbw2, nbw3, nbm1, nbm2, nbm3, nem3);
+     } else if (n_embd == 128 && n_head == 4 && n_batch >= LIGHTNING_INDEXER_TILE_TOKENS) {
+         // too few heads for a wmma tile, the tile kernel shares the keys across the tokens
