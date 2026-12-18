@@ -9,6 +9,7 @@ import runtime_cuda.mistral5.packed_runtime as packed
 from runtime_cuda.server import main
 from decode_window import configure_mtp_depth
 from kv import install_compact_kv
+from mixed_prefill import install_mixed_prefill
 from streaming import install_bulk_streaming
 from tools import install_tool_support
 from vision import install_lazy_vision
@@ -114,6 +115,7 @@ def configure_cache():
     if os.environ.get("M5_DIRECT_DMA") == "1":
         from dma import HostDMA
         dma = HostDMA()
+    install_mixed_prefill()
     install_bulk_streaming(dma)
     original = nano_model.M5PackedRuntime
 
