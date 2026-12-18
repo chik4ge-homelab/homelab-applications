@@ -1,6 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - mistral5-gguf-prepare.yaml
   - deployment.yaml
   - externalsecret.yaml
   - httproute.yaml
@@ -16,6 +17,11 @@ resources:
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
+  - name: mistral5-gguf-prepare
+    files:
+      - mistral5-nano-cache.py
+      - mistral5-gguf-prepare.py
+      - mistral5-gguf-quant-vision.py
   - name: mistral5-nano-24-cache
     files:
       - mistral5-nano-cache.py
