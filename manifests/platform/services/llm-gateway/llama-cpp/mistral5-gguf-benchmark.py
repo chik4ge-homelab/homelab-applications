@@ -45,14 +45,16 @@ def completion(name, prompt, n):
     result, seconds = call("/completion", {"prompt": prompt, "n_predict": n, "temperature": 0,
                                             "cache_prompt": False, "ignore_eos": True})
     report(name, seconds=seconds, timings=result.get("timings"))
+    return result.get("timings") or {}
 
 
 def main():
     subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"], check=False)
     args = [str(binary), "-m", str(model), "--mmproj", str(vision), "--no-mmproj-offload",
-            "--fit", "off", "-ngl", "all", "-cmoe", "-ot", "token_embd.weight=CPU",
+            "--fit", "off", "--load-mode", "none", "--no-warmup", "-ngl", "all",
+            "-ot", r"blk\.40\.ffn_.*_exps=CPU,token_embd.weight=CPU", "-ncmoe", "37",
             "-c", "262144", "-np", "1", "-ctk", "q4_0", "-ctv", "q4_0", "-fa", "on",
-            "-b", "1024", "-ub", "256", "-t", "8", "-tb", "8", "--cache-ram", "0",
+            "-b", "512", "-ub", "128", "-t", "8", "-tb", "8", "--cache-ram", "0",
             "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
             "--spec-draft-type-k", "q4_0", "--spec-draft-type-v", "q4_0",
             "--jinja", "--reasoning", "off", "--host", "127.0.0.1", "--port", "18082"]
@@ -72,7 +74,9 @@ def main():
                 raise TimeoutError("server startup")
             subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_gpu_memory",
                             "--format=csv,noheader"], check=False)
-            completion("decode_1024", "List the integers from 1 to 1000, separated by commas.", 1024)
+            for n in (4096, 16384):
+                completion(f"prefill_{n}", "sample " * n + "Reply OK.", 1)
+            decode = completion("decode_128", "List the integers from 1 to 1000, separated by commas.", 128)
             image, seconds = call("/v1/chat/completions", {"temperature": 0, "max_tokens": 128, "messages": [
                 {"role": "user", "content": [{"type": "text", "text": "What color is this image? Answer briefly."},
                  {"type": "image_url", "image_url": {"url": red_image()}}]}]})
@@ -86,8 +90,12 @@ def main():
                 report("tools", seconds=seconds, tool_calls=bool(result["choices"][0]["message"].get("tool_calls")))
             except (OSError, ValueError, KeyError) as error:
                 report("tools", error=str(error))
-            for n in (4096, 16384, 65536, 261918):
-                completion(f"prefill_{n}", "sample " * n + "Reply OK.", 128 if n == 261918 else 1)
+            if decode.get("predicted_per_second", 0) >= 24:
+                completion("decode_1024", "List the integers from 1 to 1000, separated by commas.", 1024)
+                for n in (65536, 261918):
+                    completion(f"prefill_{n}", "sample " * n + "Reply OK.", 128 if n == 261918 else 1)
+            else:
+                report("long_context", skipped="decode below the existing 24 tok/s baseline")
             subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_gpu_memory",
                             "--format=csv,noheader"], check=False)
         except Exception:
