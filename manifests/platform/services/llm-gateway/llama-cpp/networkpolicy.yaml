@@ -23,3 +23,11 @@ spec:
         - ports:
             - port: "8000"
               protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: alloy
+            k8s:app.kubernetes.io/name: alloy
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP

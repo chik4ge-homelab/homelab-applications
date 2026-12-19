@@ -102,6 +102,24 @@ spec:
                 folderUid: fekoytel20em8f
                 allowUiUpdates: false
 
+          dashboardProviders:
+            llm-gateway.yaml:
+              apiVersion: 1
+              providers:
+                - name: llm-gateway
+                  orgId: 1
+                  folder: LLM Gateway
+                  folderUid: llm-gateway
+                  type: file
+                  disableDeletion: false
+                  allowUiUpdates: false
+                  updateIntervalSeconds: 30
+                  options:
+                    path: /var/lib/grafana/dashboards/llm-gateway
+
+          dashboardsConfigMaps:
+            llm-gateway: grafana-dashboard-llm-gateway
+
           route:
             main:
               enabled: true
@@ -113,6 +131,16 @@ spec:
                   sectionName: https
 
           extraObjects:
+            - apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: grafana-dashboard-llm-gateway
+                labels:
+                  app.kubernetes.io/part-of: grafana
+              data:
+                llm-gateway.json: |-
+{{ .Files.Get "files/platform/services/observability/grafana-dashboards/llm-gateway.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
+
             - apiVersion: v1
               kind: ConfigMap
               metadata:
