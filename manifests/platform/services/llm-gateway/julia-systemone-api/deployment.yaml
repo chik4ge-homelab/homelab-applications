@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: prepare-model-cache
-          image: ghcr.io/chik4ge-homelab/julia-systemone-api@sha256:dabc28b861edb1cf1a0c2352aae9e48e9b440270448979d00682439b13040802
+          image: ghcr.io/chik4ge-homelab/julia-systemone-api:api-c894316b3a49898c4fa321e1d252b6be30dd151a@sha256:c224f23fbe56b10dc1b17adb046718705993243ae3b31e81188e9af67fd8e9f5
           imagePullPolicy: IfNotPresent
           command:
             - sh
@@ -81,7 +81,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: api
-          image: ghcr.io/chik4ge-homelab/julia-systemone-api@sha256:dabc28b861edb1cf1a0c2352aae9e48e9b440270448979d00682439b13040802
+          image: ghcr.io/chik4ge-homelab/julia-systemone-api:api-c894316b3a49898c4fa321e1d252b6be30dd151a@sha256:c224f23fbe56b10dc1b17adb046718705993243ae3b31e81188e9af67fd8e9f5
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

@@ -333,6 +333,56 @@ prometheus.scrape "llama_cpp" {
   forward_to = [prometheus.remote_write.default.receiver]
 }
 
+discovery.relabel "llm_gateway_apis" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    regex = "llm-gateway"
+    action = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    regex = "embeddinggemma-api|julia-systemone-api"
+    action = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+    regex = "http"
+    action = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    target_label = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label = "namespace"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label = "pod"
+  }
+
+  rule {
+    replacement = "talos-k8s"
+    target_label = "homelab_cluster"
+  }
+}
+
+prometheus.scrape "llm_gateway_apis" {
+  targets = discovery.relabel.llm_gateway_apis.output
+  job_name = "llm-gateway-apis"
+  scrape_interval = "60s"
+  clustering { enabled = true }
+  forward_to = [prometheus.remote_write.default.receiver]
+}
+
 prometheus.scrape "cilium_agents" {
   targets = discovery.relabel.cilium_agents.output
   scrape_interval = "60s"

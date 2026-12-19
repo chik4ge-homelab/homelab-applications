@@ -97,7 +97,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: api
-          image: ghcr.io/chik4ge-homelab/embeddinggemma-api:openvino-api-e101d96fe2614bdc49e34125df958fad0a89de6b@sha256:4c70758089999be5e2f0f0a673c7865eb3feadd2a1705f7bc85cc65a3b543095
+          image: ghcr.io/chik4ge-homelab/embeddinggemma-api:openvino-api-20de2ce825b4378c177873cc8b726c349bb92e10@sha256:3b71e0f4b834c01fe9b0989eaa9286774cfd1b4f2963fe2ce7b4808e34e548a3
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
