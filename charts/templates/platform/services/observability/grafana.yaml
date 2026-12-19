@@ -140,6 +140,14 @@ spec:
               data:
                 llm-gateway.json: |-
 {{ .Files.Get "files/platform/services/observability/grafana-dashboards/llm-gateway.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
+                embeddinggemma.json: |-
+{{ .Files.Get "files/platform/services/observability/grafana-dashboards/embeddinggemma.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
+                julia-systemone.json: |-
+{{ .Files.Get "files/platform/services/observability/grafana-dashboards/julia-systemone.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
+                litellm-proxy.json: |-
+{{ .Files.Get "files/platform/services/observability/grafana-dashboards/litellm-proxy.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
+                image-generation.json: |-
+{{ .Files.Get "files/platform/services/observability/grafana-dashboards/image-generation.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
 
             - apiVersion: v1
               kind: ConfigMap
