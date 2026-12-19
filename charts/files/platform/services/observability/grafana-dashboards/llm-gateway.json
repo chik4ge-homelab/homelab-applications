@@ -8,7 +8,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 40,
-  "version": 3,
+  "version": 4,
   "refresh": "1m",
   "time": {
     "from": "now-6h",
@@ -307,7 +307,7 @@
     },
     {
       "type": "row",
-      "title": "Inference performance",
+      "title": "Prefill",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -320,8 +320,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Active prefill and decode speed",
-      "description": "Tokens per second of active processing, calculated from cumulative token and processing-time counters. Idle intervals have no value.",
+      "title": "Prefill speed",
+      "description": "Prefill tokens per second of active processing. Idle intervals have no value.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -381,20 +381,8 @@
           },
           "editorMode": "code",
           "expr": "sum by (pod) (rate(llamacpp:prompt_tokens_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(llamacpp:prompt_seconds_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
-          "legendFormat": "Prefill {{pod}}",
+          "legendFormat": "{{pod}}",
           "refId": "A",
-          "range": true,
-          "instant": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "PAE45454D0EDB9216"
-          },
-          "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:tokens_predicted_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(llamacpp:tokens_predicted_seconds_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
-          "legendFormat": "Decode {{pod}}",
-          "refId": "B",
           "range": true,
           "instant": false
         }
@@ -403,8 +391,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Token throughput",
-      "description": "Tokens per wall-clock second. Cached prompt tokens are excluded from prefill processing.",
+      "title": "Prefill throughput",
+      "description": "Prefill tokens per wall-clock second. Cached prompt tokens are excluded.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -464,11 +452,154 @@
           },
           "editorMode": "code",
           "expr": "sum by (pod) (rate(llamacpp:prompt_tokens_total{job=\"llama-cpp\"}[$__rate_interval]))",
-          "legendFormat": "Prefill {{pod}}",
+          "legendFormat": "{{pod}}",
           "refId": "A",
           "range": true,
           "instant": false
+        }
+      ],
+      "id": 8
+    },
+    {
+      "type": "row",
+      "title": "Decode",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 25
+    },
+    {
+      "type": "timeseries",
+      "title": "Decode speed",
+      "description": "Decode tokens per second of active processing. Idle intervals have no value.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: tok/s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          }
         },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "sum by (pod) (rate(llamacpp:tokens_predicted_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(llamacpp:tokens_predicted_seconds_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{pod}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "id": 26
+    },
+    {
+      "type": "timeseries",
+      "title": "Decode throughput",
+      "description": "Decode tokens per wall-clock second.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: tok/s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
         {
           "datasource": {
             "type": "prometheus",
@@ -476,13 +607,26 @@
           },
           "editorMode": "code",
           "expr": "sum by (pod) (rate(llamacpp:tokens_predicted_total{job=\"llama-cpp\"}[$__rate_interval]))",
-          "legendFormat": "Decode {{pod}}",
-          "refId": "B",
+          "legendFormat": "{{pod}}",
+          "refId": "A",
           "range": true,
           "instant": false
         }
       ],
-      "id": 8
+      "id": 27
+    },
+    {
+      "type": "row",
+      "title": "Requests and MTP",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 28
     },
     {
       "type": "timeseries",
@@ -494,7 +638,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 25,
         "w": 12,
         "h": 8
       },
@@ -565,7 +709,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 25,
         "w": 12,
         "h": 8
       },
@@ -644,7 +788,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 33,
         "w": 24,
         "h": 1
       },
@@ -661,7 +805,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 34,
         "w": 12,
         "h": 8
       },
@@ -732,7 +876,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 24,
+        "y": 34,
         "w": 12,
         "h": 8
       },
@@ -803,7 +947,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 42,
         "w": 12,
         "h": 8
       },
@@ -898,7 +1042,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 32,
+        "y": 42,
         "w": 12,
         "h": 8
       },
@@ -981,7 +1125,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 50,
         "w": 12,
         "h": 8
       },
@@ -1064,7 +1208,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 50,
         "w": 12,
         "h": 8
       },
@@ -1131,7 +1275,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 58,
         "w": 24,
         "h": 1
       },
@@ -1148,7 +1292,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 59,
         "w": 12,
         "h": 8
       },
@@ -1219,7 +1363,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 49,
+        "y": 59,
         "w": 12,
         "h": 8
       },
@@ -1302,7 +1446,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 57,
+        "y": 67,
         "w": 12,
         "h": 8
       },
@@ -1373,7 +1517,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 57,
+        "y": 67,
         "w": 12,
         "h": 8
       },
@@ -1444,7 +1588,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 65,
+        "y": 75,
         "w": 12,
         "h": 8
       },
@@ -1515,7 +1659,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 65,
+        "y": 75,
         "w": 12,
         "h": 8
       },
