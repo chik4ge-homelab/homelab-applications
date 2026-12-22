@@ -20,7 +20,7 @@ static void CUPTIAPI allocate(uint8_t **buf, size_t *bytes, size_t *limit) {
     *limit = 0;
 }
 static void CUPTIAPI collect(CUcontext ctx, uint32_t stream, uint8_t *buf, size_t size, size_t valid) {
-    CUpti_Activity *record;
+    CUpti_Activity *record = NULL;
     static int once;
     if (!once++) fprintf(stderr,"CUPTI received %zu bytes\n",valid);
     flockfile(logfile);
