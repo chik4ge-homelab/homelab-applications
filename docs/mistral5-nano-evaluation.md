@@ -288,7 +288,7 @@ Build on a CUDA 13.1 host with a free GPU using
 This runs a synthetic CUDA check before packaging. The deployed SM86
 executable uses the incremental build described below.
 
-The Deployment sets `LLAMA_NEMO_DOSA_BUDGET=12288`.
+Revision `c4a6b49` set `LLAMA_NEMO_DOSA_BUDGET=12288`.
 Unset it or use zero for the baseline. The budget must cover the model's
 indexer top-k and be smaller than the KV extent. Only single-stream Q4_0
 indexer batches above eight tokens with four 128-dimensional heads qualify.
@@ -309,8 +309,8 @@ The executable links the changed model and CUDA objects against those
 specific libraries. Stage it on the benchmark PVC under
 `llama-dosa-<sha256>` and pin DOSA_SHA in mistral5-xxs-stage.py.
 The entrypoint runs --test-dosa in a separate process before serving.
-Revert the Deployment and staging script together to restore the original
-server and autosave directory. Keep the preflight Job revision unchanged.
+For the original server and autosave directory, restore the Deployment and
+staging script from `ec55acf` together. Keep the preflight Job revision unchanged.
 
 ### RTX 3060 Ti rollout at c4a6b49
 
@@ -341,3 +341,75 @@ The current measurements cannot isolate the kernel cost. The 4K prompt
 falls below the budget. The 16K test leaves little room to discard keys,
 and the current implementation runs two full-width selections. No speedup
 was observed. No 256K run or million-token paper reproduction was performed.
+
+### Measured selector policy at 18e44bf
+
+The single-stream four-head Q4_0 path uses Tensor Cores to scan
+32 folded queries per tile when the KV extent is divisible by 256.
+The first valid proposer loads each key and reranks it for eligible
+queries. The rerank launch scales with the candidate count. Score clearing
+and final selection still span the entire KV extent. At or below 32,768
+KV rows the graph always skips approximate selection.
+
+Before loading the model the incremental executable runs `--test-dosa`,
+then `--bench-dosa` in a separate process. The latter benchmarks 640
+queries, four heads, 128 dimensions, causal masks, signed weights, the same
+seeded random tensors per length, and final top-2,048 selection. Each
+reported time is the median of five synchronized graph executions after
+two warmups. CUDA graph capture is disabled during measurement. Recall
+counts the fraction of reference MMA8 keys selected for each query.
+
+The entrypoint uses mode 0 (MMA8) unless a candidate takes less than 97%
+of the MMA8 time at every tested length. Mode -1 (MMA16) also requires
+identical key sets. Positive modes are DoSA++ budgets and require at least
+99.5% recall at every length. Among eligible candidates the lowest worst
+time ratio wins. The result is recomputed on restart. Exact and approximate
+modes use separate disk cache paths. The benchmark tests selection on
+synthetic tensors, not the full model or downstream task accuracy.
+
+The RTX 3060 Ti selected MMA16 (mode -1). Each cell reports median
+milliseconds per selector graph and mean recall of the top 2,048 keys.
+
+| Selector | 65,536 keys | 131,072 keys | 262,144 keys |
+| --- | ---: | ---: | ---: |
+| MMA8 | 9.018 / 100.000% | 15.996 / 100.000% | 31.215 / 100.000% |
+| MMA16 | 7.709 / 100.000% | 13.557 / 100.000% | 26.220 / 100.000% |
+| DoSA++ 3072 | 15.053 / 91.005% | 20.890 / 89.012% | 34.429 / 86.896% |
+| DoSA++ 4096 | 15.605 / 95.396% | 22.469 / 94.228% | 36.066 / 92.629% |
+| DoSA++ 6144 | 18.595 / 98.028% | 25.753 / 97.655% | 39.433 / 96.866% |
+| DoSA++ 8192 | 21.270 / 98.845% | 28.927 / 98.639% | 42.769 / 98.240% |
+| DoSA++ 12288 | 26.304 / 99.465% | 35.029 / 99.322% | 49.494 / 99.156% |
+
+MMA16 cut median selection time by 14.5%, 15.2% and 16.0% respectively.
+None of the approximate budgets met the joint speed and recall thresholds.
+These timings include the final top-k operation. They exclude model layers
+outside the selector and cannot be interpreted as server throughput.
+
+### End-to-end results with MMA16
+
+Both `c4a6b49` and `18e44bf` used the same RTX 3060 Ti, model, 640 MiB
+expert cache, 640-token microbatch, Q4_0 KV and depth-3 MTP. All prompts
+below reported zero cached tokens. The pre-DoSA numbers above at
+`7bbe6185` are historical and used a different configuration.
+
+| Request | Initial DoSA++ (tok/s) | MMA16 (tok/s) |
+| --- | ---: | ---: |
+| Code retrieval 16,046, average of three | 796.1 | 830.6 |
+| Directory 24,240 | 647.9 | 691.8 |
+| Synthetic prefill 4,100 | 1,010.5 | 1,013.6 |
+| Synthetic prefill 16,388 | 985.4 | 1,033.5 |
+| Synthetic prefill 65,540 | 788.5 | 988.2 |
+| Short-prompt decode 1,024 | 82.0 | 81.8 |
+| Synthetic prefill 261,930 | unmeasured | 867.9 |
+| Decode 128 after 261,930 | unmeasured | 44.75 |
+
+The 65,540-token prefill gained 25.3% over the initial DoSA++ deployment
+and was close to the historical 982.1 tok/s. At 261,930 tokens prefill took
+301.81 seconds. The historical MMA run recorded 813.5 tok/s prefill and
+51.3 tok/s decode. MTP accepted 79 of 91 drafts in the new long run,
+compared with 93 of 102 historically. The 1,000 / 50 tok/s targets at
+256K remain unmet. These are single synthetic runs, not statistically
+isolated effects of the kernel change.
+
+All three 16K retrieval checks, the ordered three-code directory lookup,
+red-image recognition and the Tokyo tool call passed on MMA16.
