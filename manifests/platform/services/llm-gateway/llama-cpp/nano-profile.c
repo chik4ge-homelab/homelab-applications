@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <pthread.h>
+#include <unistd.h>
 
 static FILE *logfile;
 static uint64_t CUPTIAPI timestamp(void) {
@@ -11,12 +13,16 @@ static uint64_t CUPTIAPI timestamp(void) {
     return (uint64_t)ts.tv_sec*1000000000 + ts.tv_nsec;
 }
 static void CUPTIAPI allocate(uint8_t **buf, size_t *bytes, size_t *limit) {
-    *bytes = 1024*1024;
+    static int once;
+    if (!once++) fprintf(stderr,"CUPTI requested buffer\n");
+    *bytes = 256*1024;
     *buf = malloc(*bytes);
     *limit = 0;
 }
 static void CUPTIAPI collect(CUcontext ctx, uint32_t stream, uint8_t *buf, size_t size, size_t valid) {
     CUpti_Activity *record;
+    static int once;
+    if (!once++) fprintf(stderr,"CUPTI received %zu bytes\n",valid);
     flockfile(logfile);
     if (ftell(logfile) < 268435456) {
         while (cuptiActivityGetNextRecord(buf, valid, &record) == CUPTI_SUCCESS) {
@@ -36,17 +42,35 @@ static void CUPTIAPI collect(CUcontext ctx, uint32_t stream, uint8_t *buf, size_
     funlockfile(logfile);
     free(buf);
 }
+static void *flush(void *unused) {
+    for (int i=0; i<900; ++i) {
+        sleep(1);
+        CUptiResult r=cuptiActivityFlushAll(0);
+        if (i==1 || r) fprintf(stderr, "CUPTI flush=%d last=%d\n",r,cuptiGetLastError());
+        if (r) break;
+    }
+    return NULL;
+}
+static CUpti_SubscriberHandle sub;
+static void CUPTIAPI callback(void *user, CUpti_CallbackDomain domain, CUpti_CallbackId id, const void *data) {
+    static int once;
+    if (!once++) fprintf(stderr,"CUPTI context created\n");
+}
 int InitializeInjection(void) {
     logfile = fopen("/tmp/nano-activity","w");
     if (!logfile) return 0;
-    size_t pool = 2, len = sizeof(pool);
-    cuptiActivitySetAttribute(CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_PRE_ALLOCATE_VALUE,&len,&pool);
-    cuptiActivitySetAttribute(CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_POOL_LIMIT,&len,&pool);
-    CUptiResult r = cuptiActivityRegisterTimestampCallback(timestamp);
-    if (!r) r = cuptiActivityRegisterCallbacks(allocate,collect);
+    CUptiResult substatus = cuptiSubscribe(&sub,callback,NULL);
+    if (!substatus) substatus=cuptiEnableCallback(1,sub,CUPTI_CB_DOMAIN_RESOURCE,CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
+    fprintf(stderr,"CUPTI subscriber=%d\n",substatus);
+    CUptiResult r = cuptiActivityRegisterCallbacks(allocate,collect);
     if (!r) r = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
     if (!r) r = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_MEMCPY);
-    if (!r) r = cuptiActivityFlushPeriod(500);
-    fprintf(stderr,"Nano profile CUPTI status=%d\n",r);
-    return !r;
+    if (!r) r = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_RUNTIME);
+    fprintf(stderr,"Nano profile CUPTI status=%d clock=%ld cupti=",r,timestamp());
+    uint64_t ns=0;
+    cuptiGetTimestamp(&ns);
+    fprintf(stderr,"%lu\n",ns);
+    pthread_t t;
+    if (!r && !pthread_create(&t,NULL,flush,NULL)) pthread_detach(t);
+    return 1;
 }
