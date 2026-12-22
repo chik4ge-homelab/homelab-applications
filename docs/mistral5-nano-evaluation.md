@@ -285,11 +285,10 @@ different generated answer from the synthetic text benchmark above.
 
 Build on a CUDA 13.1 host with a free GPU using
 `TEST_DOSA=1 scripts/build-mistral5-gguf-runtime.sh /tmp/runtime-dosa.tgz`.
-This runs a synthetic CUDA check before packaging. The existing staged runtime
-does not contain this patch. Test the new binary separately before changing
-the deployment or the pinned artifact.
+This runs a synthetic CUDA check before packaging. The deployed SM86
+executable uses the incremental build described below.
 
-Set `LLAMA_NEMO_DOSA_BUDGET=12288` on the new server for an initial trial.
+The Deployment sets `LLAMA_NEMO_DOSA_BUDGET=12288`.
 Unset it or use zero for the baseline. The budget must cover the model's
 indexer top-k and be smaller than the KV extent. Only single-stream Q4_0
 indexer batches above eight tokens with four 128-dimensional heads qualify.
@@ -300,9 +299,8 @@ Segments span the allocated KV extent. Masked probes are excluded. Each
 predictor uses the best 16 of 128 probes, with a neutral gate for empty
 samples. A per-key earliest-owner table limits sharing to current and earlier
 queries. Group boundaries and KV padding can affect selection. Both passes
-use full-width score buffers and ggml top-k, so speedups are unverified.
-Compare prefill throughput, peak VRAM and long-context retrieval against the
-same binary with the option disabled before rollout.
+use full-width score buffers and ggml top-k. The extra selection pass
+can outweigh the lower dot-product count.
 
 The SM86 rollout uses the incremental executable. Set `DOSA_RUNTIME_LIBS`
 to the absolute path of the extracted disk-autosave-v2 llama directory
@@ -313,3 +311,33 @@ specific libraries. Stage it on the benchmark PVC under
 The entrypoint runs --test-dosa in a separate process before serving.
 Revert the Deployment and staging script together to restore the original
 server and autosave directory. Keep the preflight Job revision unchanged.
+
+### RTX 3060 Ti rollout at c4a6b49
+
+The CUDA startup test passed. The server reported budget 12,288, top-k
+2,048 and KV capacity 262,144. Reproduce the uncached checks with:
+
+```sh
+kubectl exec -n llm-gateway -i deploy/llama-cpp -- python - <scripts/check-mistral5-dosa.py
+kubectl exec -n llm-gateway -i deploy/llama-cpp -- python - --url http://127.0.0.1:8000 <scripts/benchmark-mistral5-gguf.py
+```
+
+Both deployments recovered the exact code at each of three positions in
+16,046-token prompts. Mean prefill fell from 832.5 to 796.1 tok/s (−4.4%).
+The new deployment also recovered three codes in order from a 24,240-token
+directory of 2,200 lockers. The red-image and Tokyo tool-call checks passed.
+These tests do not measure native top-k recall or general model accuracy.
+
+| Synthetic request | Earlier MMA run at 7bbe6185 (tok/s) | DoSA++ (tok/s) |
+| --- | ---: | ---: |
+| Prefill 4,100 | 1,018.5 | 1,010.5 |
+| Prefill 16,388 | 1,053.9 | 985.4 |
+| Prefill 65,540 | 982.1 | 788.5 |
+| Short-prompt decode 1,024 | 84.0 | 82.0 |
+
+The synthetic baseline is historical. The deployment reduced the MoE cache
+from 768 to 640 MiB and isolated disk cache entries with a 6 GiB cap.
+The current measurements cannot isolate the kernel cost. The 4K prompt
+falls below the budget. The 16K test leaves little room to discard keys,
+and the current implementation runs two full-width selections. No speedup
+was observed. No 256K run or million-token paper reproduction was performed.
