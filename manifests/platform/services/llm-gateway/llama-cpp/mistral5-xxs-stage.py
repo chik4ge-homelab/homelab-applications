@@ -6,9 +6,9 @@ from pathlib import Path
 
 SOURCE = Path("/bench")
 DEST = Path("/scratch")
-CACHE = Path("/kv-cache/mistral5-xxs-dosa-v1")
+CACHE = Path("/kv-cache/mistral5-xxs-selector-v2")
 RUNTIME_SHA = "b565575f8525f8a9af81c0f992f95b60dbf84d89455d93384ec72d64a730b7d9"
-DOSA_SHA = "60725d3bd443a3c34af65616e5ed4440915ebbad4a5db71fcde77b452ad8975a"
+DOSA_SHA = "81f56b944a8ae78a5b5055b98da57d475ee2e07152ac39d196e4a4e0046eb2a6"
 MODELS = (
     ("text-fixed.gguf", "64e302ca6f76eb544ea6624c112be97c889dadda679cdf57fac2fdbd2c676cb9"),
     ("vision-q8.gguf", "00b4f77f1bb4b8833d2390783cd0d46475907240ccc83eda654356f5f93f0a1d"),
