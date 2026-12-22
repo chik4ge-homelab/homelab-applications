@@ -61,29 +61,7 @@ spec:
         - name: mistral5-gguf
           image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
           imagePullPolicy: IfNotPresent
-          command:
-            - /bin/sh
-            - -ec
-            - |
-              server=/scratch/llama-dosa
-              mode=0
-              if "$server" --test-dosa; then
-                mode=$("$server" --bench-dosa) || mode=0
-              else
-                server=/scratch/runtime/llama/llama-server
-              fi
-              cache=/kv-cache/mistral5-xxs-selector-v2/exact
-              case "$mode" in
-                -1) export GGML_NEMO_MMA16=1 ;;
-                3072|4096|6144|8192|12288)
-                  export LLAMA_NEMO_DOSA_BUDGET="$mode"
-                  cache=/kv-cache/mistral5-xxs-selector-v2/dosa-$mode ;;
-                *) mode=0 ;;
-              esac
-              echo "Nano selector mode=$mode server=$server"
-              mkdir -p "$cache"
-              exec "$server" --cache-disk "$cache" "$@"
-            - llama-dosa
+          command: ["/scratch/runtime/llama/llama-server"]
           args:
             - "-m"
             - /scratch/text-fixed.gguf
@@ -117,8 +95,10 @@ spec:
             - "8"
             - --cache-ram
             - "1536"
+            - --cache-disk
+            - /kv-cache/mistral5-xxs-autosave-v1
             - --cache-disk-max-size
-            - "6144"
+            - "24576"
             - --cache-disk-min-tokens
             - "1024"
             - --ctx-checkpoints
@@ -127,7 +107,7 @@ spec:
             - --load-mode
             - none
             - --moe-cache-mib
-            - "640"
+            - "768"
             - --moe-cache-cpu-share
             - "0"
             - --spec-type
