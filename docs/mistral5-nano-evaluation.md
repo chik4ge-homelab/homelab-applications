@@ -413,3 +413,105 @@ isolated effects of the kernel change.
 
 All three 16K retrieval checks, the ordered three-code directory lookup,
 red-image recognition and the Tokyo tool call passed on MMA16.
+
+## Restored Nano runtime profile
+
+Revision `4409f0b` restores the server, build script, staging script and
+Deployment from `ec55acf`. The DoSA++ and MMA16 sections above are
+historical. Keep the completed preflight Job at v3 because the v2 template
+references a different requirements ConfigMap and is immutable.
+
+### Method
+
+We measured the original MMA8 server on the RTX 3060 Ti with Q4_0 KV,
+768 MiB of expert cache, CPU share 0, 640-token microbatches and depth-3
+MTP. The temporary NVIDIA CUPTI collector at `cb23546` recorded concurrent
+kernels and copies. No dropped-record notifications were observed. The
+collector and its launch settings were removed after measurement.
+
+We streamed uncached completions at temperature 0, seed 42, ignoring EOS.
+After warmup, the input was zero, 16,384 or 65,536 repetitions of
+`sample ` followed by `List the integers from 1 to 1000, separated by commas.`
+The first nonempty streamed text separated prefill from decode. Server
+timings supply throughput. Time fractions use the client wall interval on
+the same host. We clipped activities to each window and merged overlapping
+intervals within each category. Different categories can overlap, so the
+columns do not sum to 100%. Device activity includes recorded kernels and
+copies. CPU cores are the server process's user plus system CPU seconds
+divided by wall seconds. PCIe RX is the average GPU-side NVML reading
+in millions of KB/s, sampled away from the first 300 ms of each window.
+
+| Phase | Tokens | tok/s | CPU cores | GPU active | PCIe RX |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short decode | 512 | 73.9 | 4.10 | 83.0% | 10.27 |
+| 16K prefill | 16,400 | 1,012.0 | 1.22 | 96.9% | 2.09 |
+| 16K decode | 512 | 61.6 | 3.85 | 83.9% | 12.23 |
+| 64K prefill | 65,552 | 962.4 | 1.21 | 97.1% | 1.89 |
+| 64K decode | 256 | 64.2 | 3.89 | 82.8% | 10.72 |
+
+| Phase | Matrix kernels | Gated Delta Net | Indexer + selection | Flash attention | Explicit H2D | Expert fill | Fill alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Short decode | 49.3% | 2.0% | 0.2% | 0.4% | 0.1% | 34.2% | 22.4% |
+| 16K prefill | 46.5% | 14.6% | 1.6% | 2.9% | 7.6% | 0.3% | 0.3% |
+| 16K decode | 45.7% | 1.7% | 2.1% | 1.8% | 0.2% | 35.4% | 23.7% |
+| 64K prefill | 43.8% | 13.9% | 6.5% | 3.4% | 7.0% | 0.1% | 0.1% |
+| 64K decode | 45.4% | 1.7% | 5.4% | 1.8% | 0.5% | 31.4% | 19.5% |
+
+The matrix group combines mul_mat, GEMM and GEMV kernels across all
+layers. IQ2_XXS mul_mat_q alone occupied 18.4% of 64K prefill. The
+indexer group covers lightning_indexer, top_k_radix and top_k_mask
+kernels. In the 64K request, this group rose from 0.7% in seconds
+0.5–5.5 to 11.7% in the five seconds ending 0.5 seconds before output.
+Even eliminating its entire 6.54% share would imply at most 1.07x
+speedup for that prefill under a fixed-work assumption.
+
+The cache_fill kernel reads host-resident expert weights directly.
+Fill alone excludes overlap with any other recorded kernel or copy.
+It does not establish how much latency can be saved. Explicit H2D
+copies totalled 112.1 GB during 64K prefill and 0.37 GB during its
+decode. The latter misses direct reads. Neither the server metrics nor
+the shutdown logs exposed the expert hit ratio. No direct CPU operator
+timings or PCIe stall counters were available. These single synthetic
+runs do not establish saturation or extrapolate to 256K.
+
+Prioritize profiling IQ2_XXS matrix kernels and gated delta operations
+for prefill, and testing expert residency against cache_fill time and
+draft acceptance for decode. The evidence does not support prioritizing
+the indexer at 16K.
+
+### Useful arithmetic versus device activity
+
+The deployed libggml-cuda.so.1 SHA-256 was
+`1c6af3d700223766a019eed7b264306e6771c76d971afa62bfed9802d4f54a44`.
+The SM86 cubin for the dominant IQ2_XXS mul_mat_q specialization (J=16)
+contains `IMMA.16832.S8.S8` instructions. The compiler reported 96
+registers per thread and no local memory. At 256 threads per block,
+65,536 registers per SM allow at most two such blocks, or 16 of 48
+resident warps (33.3%). Shared memory and scheduling can constrain
+occupancy further. This bound is neither achieved occupancy nor an
+estimate of Tensor Core utilization.
+
+The GGUF contains 28 IQ2_XXS expert up/down pairs, each with 512 experts,
+10 selected per token, and matrices of dimensions 768 by 4,096 in each
+direction. For 640 tokens there are 12.5 token assignments per expert on
+average. Actual routing can be uneven. The loader expands quantized
+weights using codebook and sign operations before integer MMA.
+Counting each useful multiply-add as two operations gives
+`2 * 28 * 10 * 2 * 768 * 4096` operations per token. Dividing by the
+measured IQ2_XXS mul_mat_q time gives approximately 18.1 TOPS at 16K and
+18.4 TOPS at 64K, assuming all routed projections use these kernels.
+This excludes padding, unpacking and other overhead. A dense INT8 peak
+comparison cannot yield actual pipeline utilization for this mixed kernel.
+
+The DCGM exporter reported profiling unsupported on this GPU. Hardware
+performance counters are restricted to administrators. No permission
+settings were changed. We did not measure Tensor Core issue rate, DRAM
+bandwidth, achieved occupancy or warp stalls. The first comparison to run
+is a replay of the two expert projection shapes with real routing counts,
+comparing the current loader against pre-expanded tiles, including all
+conversion and memory costs.
+
+After removing the collector, the same 16,400-token test measured
+1,027.9 tok/s prefill and 65.3 tok/s decode. The restored process was
+llama-server with no CUPTI mapping. This is a spot check, not a correction
+factor for the traced results.
