@@ -21,6 +21,7 @@ configMapGenerator:
   - name: mistral5-xxs-runtime
     files:
       - mistral5-xxs-stage.py
+      - nano-profile.c
   - name: mistral5-xxs-prepare
     files:
       - mistral5-xxs-prepare.py

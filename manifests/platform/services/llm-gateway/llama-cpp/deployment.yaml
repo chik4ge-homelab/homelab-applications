@@ -33,7 +33,12 @@ spec:
       initContainers:
         - name: stage
           image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
-          command: ["python", "/config/mistral5-xxs-stage.py"]
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              cd /usr/local/lib/python3.12/dist-packages && gcc -shared -fPIC -O2 -Invidia/cu13/include -Itriton/backends/nvidia/include -Lnvidia/cu13/lib -xc /config/nano-profile.c -l:libcupti.so.13 -o /scratch/nano-profile.so
+              exec python /config/mistral5-xxs-stage.py
           resources:
             requests:
               cpu: "1"
@@ -132,6 +137,8 @@ spec:
             - --port
             - "8000"
           env:
+            - name: CUDA_INJECTION64_PATH
+              value: /scratch/nano-profile.so
             - name: LLAMA_PROMPT_DISK_AUTOSAVE
               value: "1"
             - name: LLAMA_NEMO_ADAPTIVE_MTP
