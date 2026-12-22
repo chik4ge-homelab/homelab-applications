@@ -61,7 +61,7 @@ spec:
         - name: mistral5-gguf
           image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
           imagePullPolicy: IfNotPresent
-          command: ["/scratch/runtime/llama/llama-server"]
+          command: ["/bin/sh", "-ec", '/scratch/llama-dosa --test-dosa && exec /scratch/llama-dosa "$@"', "llama-dosa"]
           args:
             - "-m"
             - /scratch/text-fixed.gguf
@@ -96,9 +96,9 @@ spec:
             - --cache-ram
             - "1536"
             - --cache-disk
-            - /kv-cache/mistral5-xxs-autosave-v1
+            - /kv-cache/mistral5-xxs-dosa-v1
             - --cache-disk-max-size
-            - "24576"
+            - "6144"
             - --cache-disk-min-tokens
             - "1024"
             - --ctx-checkpoints
@@ -107,7 +107,7 @@ spec:
             - --load-mode
             - none
             - --moe-cache-mib
-            - "768"
+            - "640"
             - --moe-cache-cpu-share
             - "0"
             - --spec-type
@@ -136,6 +136,8 @@ spec:
               value: "1"
             - name: LLAMA_NEMO_ADAPTIVE_MTP
               value: "1"
+            - name: LLAMA_NEMO_DOSA_BUDGET
+              value: "12288"
             - name: GGML_CUDA_NEMO_INDEXER_MMA
               value: "1"
             - name: LLAMA_NEMO_SPARSE

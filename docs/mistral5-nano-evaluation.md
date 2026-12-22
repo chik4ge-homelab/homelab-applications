@@ -280,3 +280,36 @@ It returned “Red.” Prefill was 662.7 tok/s and decode was 28.8 tok/s over
 65 output tokens, with 34 of 90 draft tokens accepted. Both speed targets
 were missed on this input. The image request used chat formatting and a
 different generated answer from the synthetic text benchmark above.
+
+## Experimental DoSA++ for the GGUF runtime
+
+Build on a CUDA 13.1 host with a free GPU using
+`TEST_DOSA=1 scripts/build-mistral5-gguf-runtime.sh /tmp/runtime-dosa.tgz`.
+This runs a synthetic CUDA check before packaging. The existing staged runtime
+does not contain this patch. Test the new binary separately before changing
+the deployment or the pinned artifact.
+
+Set `LLAMA_NEMO_DOSA_BUDGET=12288` on the new server for an initial trial.
+Unset it or use zero for the baseline. The budget must cover the model's
+indexer top-k and be smaller than the KV extent. Only single-stream Q4_0
+indexer batches above eight tokens with four 128-dimensional heads qualify.
+
+The [DoSA++](https://www.alphaxiv.org/abs/2612.dosa-plus-plus-sparse-attention)
+adaptation uses two global queries and two four-segment queries per group.
+Segments span the allocated KV extent. Masked probes are excluded. Each
+predictor uses the best 16 of 128 probes, with a neutral gate for empty
+samples. A per-key earliest-owner table limits sharing to current and earlier
+queries. Group boundaries and KV padding can affect selection. Both passes
+use full-width score buffers and ggml top-k, so speedups are unverified.
+Compare prefill throughput, peak VRAM and long-context retrieval against the
+same binary with the option disabled before rollout.
+
+The SM86 rollout uses the incremental executable. Set `DOSA_RUNTIME_LIBS`
+to the absolute path of the extracted disk-autosave-v2 llama directory
+and run `scripts/build-mistral5-gguf-runtime.sh /tmp/llama-dosa`.
+The executable links the changed model and CUDA objects against those
+specific libraries. Stage it on the benchmark PVC under
+`llama-dosa-<sha256>` and pin DOSA_SHA in mistral5-xxs-stage.py.
+The entrypoint runs --test-dosa in a separate process before serving.
+Revert the Deployment and staging script together to restore the original
+server and autosave directory. Keep the preflight Job revision unchanged.

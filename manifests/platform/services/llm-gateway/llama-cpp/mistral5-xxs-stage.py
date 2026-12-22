@@ -6,8 +6,9 @@ from pathlib import Path
 
 SOURCE = Path("/bench")
 DEST = Path("/scratch")
-CACHE = Path("/kv-cache/mistral5-xxs-autosave-v1")
+CACHE = Path("/kv-cache/mistral5-xxs-dosa-v1")
 RUNTIME_SHA = "b565575f8525f8a9af81c0f992f95b60dbf84d89455d93384ec72d64a730b7d9"
+DOSA_SHA = "60725d3bd443a3c34af65616e5ed4440915ebbad4a5db71fcde77b452ad8975a"
 MODELS = (
     ("text-fixed.gguf", "64e302ca6f76eb544ea6624c112be97c889dadda679cdf57fac2fdbd2c676cb9"),
     ("vision-q8.gguf", "00b4f77f1bb4b8833d2390783cd0d46475907240ccc83eda654356f5f93f0a1d"),
@@ -31,6 +32,11 @@ def main():
     (DEST / "runtime").mkdir(exist_ok=True)
     with tarfile.open(runtime) as archive:
         archive.extractall(DEST / "runtime", filter="data")
+    server = DEST / "llama-dosa"
+    server.write_bytes((SOURCE / f"llama-dosa-{DOSA_SHA}").read_bytes())
+    if digest(server) != DOSA_SHA:
+        raise ValueError("DoSA++ server checksum mismatch")
+    server.chmod(0o755)
     for name, expected in MODELS:
         print(f"staging {name}", flush=True)
         checksum = hashlib.sha256()

@@ -1,0 +1,180 @@
+diff --git a/ggml/src/ggml-cuda/lightning-indexer.cu b/ggml/src/ggml-cuda/lightning-indexer.cu
+index 5523199..abccd64 100644
+--- a/ggml/src/ggml-cuda/lightning-indexer.cu
++++ b/ggml/src/ggml-cuda/lightning-indexer.cu
+@@ -592,6 +592,120 @@ static __global__ void lightning_indexer_kernel_tile(
+         );                                                                                  \
+     } else
+
++#if defined(__CUDACC__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++// Single-stream NemoChonk Q4_0. Each warp owns one 128-dimensional dot.
++struct nemo_dosa {
++    const char * q, * k, * w, * m;
++    float * dst;
++    size_t qh, qt, kk, wt, mt, dt;
++    int keys, tokens;
++
++    __device__ float mask(int t, int i) const {
++        return __half2float(((const half *)(m + t*mt))[i]);
++    }
++    __device__ float4 key(int i) const {
++        float4 v;
++        constexpr dequantize_V_t load = get_dequantize_V<GGML_TYPE_Q4_0, float, 4>();
++        load(k + i*kk, &v, 4*threadIdx.x);
++        return v;
++    }
++    __device__ float4 query(int t, int h) const {
++        return ((const float4 *)(q + t*qt + h*qh))[threadIdx.x];
++    }
++    __device__ float weight(int t, int h) const {
++        return ((const float *)(w + t*wt))[h];
++    }
++    __device__ void store(int t, int i, float value) const {
++        if (threadIdx.x == 0) ((float *)((char *)dst + t*dt))[i] = value;
++    }
++};
++
++static __device__ float dosa_dot(float4 a, float4 b) {
++    return warp_reduce_sum<32, true>(a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w);
++}
++
++// Two global and two local predictors per group. Estimate ReLU gate
++// frequencies on the best 16 of 128 evenly spaced probes per segment.
++static __global__ void dosa_fit(nemo_dosa a, float4 * dirs) {
++    const int t = blockIdx.y, s = blockIdx.x, n = t%4 < 2 ? 1 : 4;
++    if (s >= n) return;
++    const int lane = threadIdx.x, warp = threadIdx.y;
++    __shared__ float scores[128], gates[4];
++    __shared__ int bits[128];
++    const int lo = a.keys*s/n, hi = a.keys*(s+1)/n;
++    for (int j = warp; j < 128; j += 8) {
++        const int i = lo + (hi-lo)*j/128;
++        const float4 x = a.key(i);
++        float score = a.mask(t, i);
++        int active = 0;
++        for (int h = 0; h < 4; ++h) {
++            float v = dosa_dot(a.query(t,h), x);
++            score += fmaxf(0.f, v)*a.weight(t,h);
++            active |= (v > 0.f) << h;
++        }
++        if (!lane) { scores[j] = score; bits[j] = active; }
++    }
++    __syncthreads();
++    if (warp == 0 && lane == 0) {
++        int count = 0, hits[4] = {};
++        for (; count < 16; ++count) {
++            int best = 0;
++            for (int j = 1; j < 128; ++j) if (scores[j] > scores[best]) best = j;
++            if (!isfinite(scores[best])) break;
++            for (int h = 0; h < 4; ++h) hits[h] += (bits[best] >> h) & 1;
++            scores[best] = -INFINITY;
++        }
++        for (int h = 0; h < 4; ++h) gates[h] = count ? float(hits[h])/count : 0.5f;
++    }
++    __syncthreads();
++    if (warp != 0) return;
++    float4 d = {};
++    for (int h = 0; h < 4; ++h) {
++        float4 v = a.query(t,h);
++        float g = gates[h]*a.weight(t,h);
++        d.x += g*v.x; d.y += g*v.y; d.z += g*v.z; d.w += g*v.w;
++    }
++    dirs[(t*4+s)*32+lane] = d;
++}
++
++static __global__ void dosa_scan(nemo_dosa a, const float4 * dirs) {
++    int i = blockIdx.x*8 + threadIdx.y, t = blockIdx.y;
++    if (i >= a.keys) return;
++    int s = t%4 < 2 ? 0 : ((i+1)*4-1)/a.keys;
++    float score = dosa_dot(dirs[(t*4+s)*32+threadIdx.x], a.key(i));
++    a.store(t, i, score + a.mask(t,i));
++}
++
++// Earliest valid proposer per key. Never let a later query influence
++// an earlier one, even if both can attend to the same key.
++static __global__ void dosa_union(nemo_dosa a, const int * ids, int budget, unsigned * owners) {
++    int j = blockIdx.x*256 + threadIdx.x, t = blockIdx.y;
++    if (j >= budget) return;
++    int i = ids[t*budget+j];
++    if (unsigned(i) < unsigned(a.keys) && isfinite(a.mask(t,i))) {
++        atomicMin(owners + (t/4)*a.keys+i, unsigned(t));
++    }
++}
++
++static __global__ void dosa_rerank(nemo_dosa a, const unsigned * owners) {
++    int i = blockIdx.x*8 + threadIdx.y, group = blockIdx.y;
++    if (i >= a.keys) return;
++    unsigned first = owners[group*a.keys+i];
++    float4 x = {};
++    if (first != ~0u) x = a.key(i);
++    for (int t = group*4; t < min(group*4+4, a.tokens); ++t) {
++        float score = -INFINITY;
++        if (unsigned(t) >= first && isfinite(a.mask(t,i))) {
++            score = a.mask(t,i);
++            for (int h = 0; h < 4; ++h) {
++                score += fmaxf(0.f, dosa_dot(a.query(t,h), x))*a.weight(t,h);
++            }
++        }
++        a.store(t,i,score);
++    }
++}
++#endif
++
+ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * q = dst->src[0];
+     const ggml_tensor * k = dst->src[1];
+@@ -641,6 +755,30 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+     const int device = ggml_cuda_get_device();
+     const int cc     = ggml_cuda_info().devices[device].cc;
+
++#if defined(__CUDACC__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++    if (dst->op_params[0] == 1 && n_stream == 1 && n_head == 4 &&
++            n_embd == 128 && k->type == GGML_TYPE_Q4_0) {
++        const nemo_dosa a = {(const char *)q_d, k_d, (const char *)w_d, (const char *)m_d,
++                             dst_d, nbq1, nbq2, nbk2, nbw1, nbm1, nb1, n_kv, n_batch};
++        const dim3 block(32, 8);
++        const int tiles = (n_kv+7)/8;
++        if (const auto * ids = dst->src[4]) {
++            const int budget = ids->ne[0], groups = (n_batch+3)/4;
++            const size_t count = size_t(groups)*n_kv;
++            ggml_cuda_pool_alloc<unsigned> owners(ctx.pool(), count);
++            CUDA_CHECK(cudaMemsetAsync(owners.get(), 0xff, count*sizeof(unsigned), ctx.stream()));
++            dosa_union<<<dim3((budget+255)/256,n_batch),256,0,ctx.stream()>>>(
++                    a, (const int *)ids->data, budget, owners.get());
++            dosa_rerank<<<dim3(tiles,groups),block,0,ctx.stream()>>>(a, owners.get());
++        } else {
++            ggml_cuda_pool_alloc<float4> dirs(ctx.pool(), n_batch*4*32);
++            dosa_fit<<<dim3(4,n_batch),block,0,ctx.stream()>>>(a, dirs.get());
++            dosa_scan<<<dim3(tiles,n_batch),block,0,ctx.stream()>>>(a, dirs.get());
++        }
++        return;
++    }
++#endif
++
+     const char * nemo_indexer_mma = std::getenv("GGML_CUDA_NEMO_INDEXER_MMA");
+
+     if (n_embd == 128 && n_head == 64) {
+diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
+index f8535f8..3f6e317 100644
+--- a/src/models/nemochonk.cpp
++++ b/src/models/nemochonk.cpp
+@@ -401,6 +401,19 @@ ggml_tensor * llama_model_nemochonk::graph::build_indexer_mask(llm_graph_input_m
+     auto * mask = attn->self_attn_mask.raw;
+     auto * scores = ggml_lightning_indexer(ctx0, q, keys, weights,
+             mask->type == GGML_TYPE_F16 ? mask : ggml_cast(ctx0, mask, GGML_TYPE_F16));
++    const char * budget_env = std::getenv("LLAMA_NEMO_DOSA_BUDGET");
++    const long budget = budget_env ? std::strtol(budget_env, nullptr, 10) : 0;
++    if (budget > 0 && budget >= hparams.indexer_top_k && budget < keys->ne[2] &&
++            streams == 1 && tokens > 8 && heads == 4 && dim == 128 && keys->type == GGML_TYPE_Q4_0) {
++        scores->op_params[0] = 1;
++        static const bool logged = (fprintf(stderr, "Nemo DoSA++ graph: budget=%ld, top_k=%u, kv=%lld\n", budget, hparams.indexer_top_k, (long long) keys->ne[2]), true);
++        (void) logged;
++        auto * proposals = ggml_top_k(ctx0, scores, int(budget));
++        cb(proposals, "indexer_dosa_proposals", il);
++        scores = ggml_lightning_indexer(ctx0, q, keys, weights, scores->src[3]);
++        scores->op_params[0] = 1;
++        scores->src[4] = proposals;
++    }
+     cb(scores, "indexer_score", il);
+     auto * indices = ggml_top_k(ctx0, scores, hparams.indexer_top_k);
+     cb(indices, "indexer_top_k", il);
