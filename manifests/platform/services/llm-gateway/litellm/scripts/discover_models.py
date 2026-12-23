@@ -106,6 +106,11 @@ def build_config(model_ids: list[str]) -> dict:
 
     return {
         "model_list": model_list,
+        # Only the local Qwen route forwards client session affinity and the
+        # authenticated key hash. The other local/API backends receive none.
+        "model_group_settings": {
+            "forward_client_headers_to_llm_api": [UPSTREAM_MODEL_ID],
+        },
         "general_settings": {
             "ui_access_mode": "admin_only",
             "disable_env_credential_login": True,
@@ -139,6 +144,7 @@ def build_config(model_ids: list[str]) -> dict:
             "cold_storage_custom_logger": "s3_v2",
             "set_verbose": False,
             "drop_params": False,
+            "add_user_information_to_llm_headers": True,
             "default_key_generate_params": {
                 "metadata": {
                     "allowed_passthrough_routes": ["/v1/systemone"],
