@@ -897,10 +897,10 @@ index 6aedc6f..b29f1ad 100644
                  const auto sp_entry = sp.tokens > 0 ? spill.find(sp.serial) : std::nullopt;
                  if (sp_entry && sp.tokens > std::max({resume, slot_tokens, parked.tokens}) && spill_id) {
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 8a94425..c81c397 100644
+index 8a94425..88906a3 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -928,6 +928,95 @@ def configure_batch_telemetry_env(env: dict, cfg: dict, override: bool | None) -
+@@ -928,6 +928,104 @@ def configure_batch_telemetry_env(env: dict, cfg: dict, override: bool | None) -
          env.pop("STRATA_BATCH_TELEMETRY", None)
  
  
@@ -947,9 +947,18 @@ index 8a94425..c81c397 100644
 +            # header set but still provide the authenticated user identity.
 +            # Never use a team/project-only value: that would merge users.
 +            user_id = headers.get("x-litellm-user_api_key_user_id")
++            if not user_id:
++                # Some HTTP clients normalize the underscores in LiteLLM's
++                # user metadata header names to hyphens on the wire.
++                user_id = headers.get("x-litellm-user-api-key-user-id")
 +            if isinstance(user_id, str) and user_id and len(user_id) <= 1024:
 +                parts = ["user_api_key_user_id=" + user_id]
-+                for name in ("x-litellm-user_api_key_team_id", "x-litellm-user_api_key_project_id"):
++                for name in (
++                    "x-litellm-user_api_key_team_id",
++                    "x-litellm-user_api_key_project_id",
++                    "x-litellm-user-api-key-team-id",
++                    "x-litellm-user-api-key-project-id",
++                ):
 +                    value = headers.get(name)
 +                    if isinstance(value, str) and value and len(value) <= 1024:
 +                        parts.append(name.removeprefix("x-litellm-") + "=" + value)
@@ -996,7 +1005,7 @@ index 8a94425..c81c397 100644
  class StrataEngine:
      """The resident engine: `strata --serve` reads `GEN <max_new> <ids>` lines and streams `T <id>` lines, then
      `DONE ...`.  Requests are serialized by the service's FIFO, so one pipe is enough.
-@@ -1812,6 +1901,12 @@ class StrataEngine:
+@@ -1812,6 +1910,12 @@ class StrataEngine:
              if ids:
                  # only these ids are printed; the engine's comma-separated list, renormalised below
                  keys += " allowed=" + ",".join(str(i) for i in ids)
@@ -1009,7 +1018,7 @@ index 8a94425..c81c397 100644
          return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))
  
      @staticmethod
-@@ -9929,7 +10024,16 @@ def make_handler(svc: Service):
+@@ -9929,7 +10033,32 @@ def make_handler(svc: Service):
                               "timings": timings})
  
          def _openai(self, req):
@@ -1020,6 +1029,22 @@ index 8a94425..c81c397 100644
 +            req.pop("_strata_spill_scope", None)
 +            req.pop("_strata_spill_session", None)
 +            scope, session = spill_request_identity(req, self.headers)
++            if not scope and not getattr(svc, "_strata_spill_identity_missing_logged", False):
++                svc._strata_spill_identity_missing_logged = True
++                visible = sorted(
++                    str(k).lower() for k, _ in self.headers.items()
++                    if any(marker in str(k).lower() for marker in ("litellm", "session-affinity", "session_id"))
++                )
++                auth_fields = sorted(
++                    k for item in (req.get("metadata"), req.get("litellm_metadata"))
++                    if isinstance(item, dict)
++                    for k in item
++                    if k.startswith("user_api_key_")
++                )
++                print(
++                    f"[strata] durable spill identity absent: relevant_header_names={visible} authenticated_metadata_names={auth_fields}",
++                    flush=True,
++                )
 +            if scope:
 +                req["_strata_spill_scope"] = scope
 +                if session:
@@ -1029,10 +1054,10 @@ index 8a94425..c81c397 100644
                  raise ValueError("prompt_cache_key must be a string of at most 1024 characters")
 diff --git a/terminal/serve/test_spill_identity.py b/terminal/serve/test_spill_identity.py
 new file mode 100644
-index 0000000..67bc4b7
+index 0000000..8d92647
 --- /dev/null
 +++ b/terminal/serve/test_spill_identity.py
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,109 @@
 +"""Stable spill identity extraction for LiteLLM and Pi session requests."""
 +from __future__ import annotations
 +
@@ -1113,6 +1138,15 @@ index 0000000..67bc4b7
 +            "x-litellm-user_api_key_team_id": "team-a",
 +            "x-session-affinity": "pi-session-7",
 +        }))
++
++    def test_hyphen_normalized_litellm_user_header_is_supported(self):
++        headers = {
++            "x-litellm-user-api-key-user-id": "pi-user-hyphen",
++            "x-session-affinity": "pi-session-hyphen",
++        }
++        scope, session = spill_request_identity({}, headers)
++        self.assertTrue(scope)
++        self.assertTrue(session)
 +
 +    def test_litellm_metadata_variant_and_missing_principal(self):
 +        self.assertTrue(spill_request_identity({
