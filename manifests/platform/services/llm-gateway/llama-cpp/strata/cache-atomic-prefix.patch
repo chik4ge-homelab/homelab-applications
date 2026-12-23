@@ -1,0 +1,396 @@
+diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
+index b6e9b3d..af0395f 100644
+--- a/engine/include/strata/core/conversation_spill.hpp
++++ b/engine/include/strata/core/conversation_spill.hpp
+@@ -71,7 +71,7 @@ inline uint64_t spill_default_budget(uint64_t free_bytes, uint64_t floor_bytes)
+     return b;
+ }
+ 
+-/// What the tier holds and has promised: `used` (written entries) + `reserved` (writes in flight) never pass `cap`.
++/// What the tier holds and has promised. A replacement may temporarily exceed `cap` by the bytes its old durable file will free.
+ struct SpillBudget {
+     uint64_t cap = 0, used = 0, reserved = 0;
+     bool reserve(uint64_t n) {
+@@ -79,6 +79,16 @@ struct SpillBudget {
+         reserved += n;
+         return true;
+     }
++    // A replacement is allowed to use space that its old, still-durable checkpoint will free after commit.
++    // The physical files can temporarily exceed cap; failed writes release only the reservation and keep the old file.
++    bool reserve_replacing(uint64_t n, uint64_t reclaimed) {
++        if (n > cap) return false;
++        const uint64_t committed = used + reserved;
++        const uint64_t effective = committed > reclaimed ? committed - reclaimed : 0;
++        if (effective > cap - n) return false;
++        reserved += n;
++        return true;
++    }
+     /// A write ended: its reservation goes; `written` bytes stay (0 when it failed).  A file larger than its reservation is
+     /// the caller's to remove when used would pass the cap (fits_after).
+     void finish(uint64_t reserved_n, uint64_t written) {
+@@ -373,20 +383,29 @@ public:
+ 
+     /// Writes `image` as an entry (its serial in `*serial_out`).  False (with `error`) when the tier is off, the image is larger
+     /// than the whole tier, or the write failed; nothing of this call is then left on the disk.  The file is written outside the
+-    /// lock, under a budget reserved for it.
++    /// entry lock, under a budget reserved for it. Exact-prefix replacements keep the old file until the new session and index
++    /// have both been written successfully.
+     bool put(const SavedConversation& image, const SessionFileIdentity& id, std::string& error, uint64_t* serial_out = nullptr) {
++        std::lock_guard<std::mutex> write_lk(write_mu_);
+         const uint64_t need = (uint64_t) image.bytes() + (uint64_t(1) << 20);   // the payload and the file's own tables
+         uint64_t serial = 0;
++        uint64_t superseded_bytes = 0;
+         std::filesystem::path f;
+         {
+             std::lock_guard<std::mutex> lk(mu_);
+             if (!enabled_locked()) { error = "the SSD tier is off"; return false; }
+             if (need > budget_.cap) { error = "larger than the whole SSD tier"; return false; }
+-            while (!budget_.reserve(need)) {
+-                size_t victim = SIZE_MAX;   // an entry this one extends goes first (it would go anyway), then the least recently used
+-                for (size_t i = 0; i < entries_.size() && victim == SIZE_MAX; ++i)
+-                    if (superseded_by(entries_[i], image)) victim = i;
+-                if (victim == SIZE_MAX) victim = lru_locked();
++            for (const auto& entry : entries_)
++                if (!entry.peer && superseded_by(entry, image)) superseded_bytes += entry.bytes;
++            while (!budget_.reserve_replacing(need, superseded_bytes)) {
++                // Keep a prefix checkpoint until the replacement has been committed. In particular, do not free
++                // the only reusable copy just to make room for a write that may fail. Unrelated entries remain
++                // ordinary LRU victims; if there is no room while keeping the old checkpoint, refuse this write.
++                size_t victim = SIZE_MAX;
++                for (size_t i = 0; i < entries_.size(); ++i) {
++                    if (entries_[i].peer || superseded_by(entries_[i], image)) continue;
++                    if (victim == SIZE_MAX || entries_[i].used < entries_[victim].used) victim = i;
++                }
+                 if (victim == SIZE_MAX) { error = "no room in the SSD tier"; return false; }
+                 drop_locked(victim);
+             }
+@@ -419,6 +438,14 @@ public:
+             return false;
+         }
+         if (!ok) return false;
++        if (budget_.used > superseded_bytes && budget_.used - superseded_bytes > budget_.cap) {
++            std::error_code ec;
++            std::filesystem::remove(meta_path(f), ec);
++            std::filesystem::remove(f, ec);
++            budget_.drop(written);
++            error = "the committed file would exceed the SSD tier after replacement";
++            return false;
++        }
+         e.used = ++tick_;
+         // the same conversation grown: an entry whose tokens are a prefix of this one's is served by this one in full
+         for (size_t i = entries_.size(); i-- > 0;)
+@@ -465,6 +492,7 @@ public:
+     /// failed): the file is intact and reads back once RAM allows.
+     bool take_serial(uint64_t serial, const SessionFileIdentity& id, const SessionReadLimits& limits, SavedConversation& out,
+                      std::string& error, bool* ram_short = nullptr) {
++        std::lock_guard<std::mutex> write_lk(write_mu_);
+         if (ram_short) *ram_short = false;
+         std::filesystem::path f;
+         bool peer = false, keep = false;
+@@ -521,18 +549,19 @@ public:
+         return take_serial(serial, id, limits, out, error);
+     }
+ 
+-    void drop(size_t i) { std::lock_guard<std::mutex> lk(mu_); drop_locked(i); }
++    void drop(size_t i) { std::lock_guard<std::mutex> write_lk(write_mu_); std::lock_guard<std::mutex> lk(mu_); drop_locked(i); }
+     /// Drops entry `serial` and its file; false when it was not listed.
+     bool drop_serial(uint64_t serial) {
++        std::lock_guard<std::mutex> write_lk(write_mu_);
+         std::lock_guard<std::mutex> lk(mu_);
+         const size_t i = index_locked(serial);
+         if (i == SIZE_MAX) return false;
+         drop_locked(i);
+         return true;
+     }
+-    /// A snapshot of the same conversation is being parked, grown past these tokens: deletes the entries (file and index file)
+-    /// whose live tokens are a prefix of `image_live` (same steering and pictures) - they would never be read again.  Returns the
+-    /// token counts of the deleted entries.
++    /// A successfully committed snapshot grew past these exact live tokens: deletes the entries (file and index file) whose live
++    /// tokens are a prefix of `image_live` (same steering and pictures). Divergent tails are separate branches and stay intact.
++    /// Returns the token counts of the deleted entries.
+ #ifdef STRATA_WITH_LOOP
+     std::vector<size_t> drop_superseded(const std::vector<int32_t>& ids, const std::vector<ConversationImageKey>& imgs,
+                                         bool cvec, uint64_t loop_key = 0, const std::vector<ConversationCheckpoint>& checks = {}) {
+@@ -540,6 +569,7 @@ public:
+     std::vector<size_t> drop_superseded(const std::vector<int32_t>& ids, const std::vector<ConversationImageKey>& imgs, bool cvec,
+                                         const std::vector<ConversationCheckpoint>& checks = {}) {
+ #endif
++        std::lock_guard<std::mutex> write_lk(write_mu_);
+         std::lock_guard<std::mutex> lk(mu_);
+         if (entries_.empty()) return {};
+         std::vector<size_t> out;
+@@ -553,12 +583,14 @@ public:
+     }
+     /// Drops every entry and keeps the tier open (#879: after non-finite logits no parked conversation is kept).  Returns how many.
+     size_t clear() {
++        std::lock_guard<std::mutex> write_lk(write_mu_);
+         std::lock_guard<std::mutex> lk(mu_);
+         const size_t n = entries_.size();
+         while (!entries_.empty()) drop_locked(entries_.size() - 1);
+         return n;
+     }
+     void close() {
++        std::lock_guard<std::mutex> write_lk(write_mu_);
+         std::lock_guard<std::mutex> lk(mu_);
+         if (!ns_.persistent()) while (!entries_.empty()) drop_locked(entries_.size() - 1);   // (a stable folder keeps its entries)
+         entries_.clear();
+@@ -660,13 +692,8 @@ private:
+                               const std::vector<ConversationCheckpoint>& checks) {
+         const size_t n = e.live.ids.size();
+ #ifdef STRATA_WITH_LOOP
+-        if (n != 0 && e.cvec == cvec && e.loop_key == loop_key &&
+-            conversation_rewritten_tail_held(e, ids, imgs, checks))
+-            return true;   // the same conversation, its tail re-rendered by the client
+         if (n == 0 || e.cvec != cvec || e.loop_key != loop_key || n > ids.size() ||
+ #else
+-        if (n != 0 && e.cvec == cvec && conversation_rewritten_tail_held(e, ids, imgs, checks))
+-            return true;   // the same conversation, its tail re-rendered by the client
+         if (n == 0 || e.cvec != cvec || n > ids.size() ||
+ #endif
+             !std::equal(e.live.ids.begin(), e.live.ids.end(), ids.begin())) return false;
+@@ -806,6 +833,36 @@ private:
+             }
+         }
+         std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t != b.t ? a.t < b.t : a.e.serial < b.e.serial; });
++        if (!peer && found.size() > 1) {
++            // A process can stop after the new session and index are committed but before the old prefix is
++            // unlinked. Pick the newest serial on each exact-prefix chain and clean the older files now. A
++            // divergent token tail is a branch, so the prefix matcher deliberately leaves it alone.
++            std::vector<bool> stale(found.size(), false);
++            for (size_t i = 0; i < found.size(); ++i) {
++                for (size_t j = 0; j < found.size(); ++j) {
++                    if (i == j || found[j].e.serial <= found[i].e.serial) continue;
++#ifdef STRATA_WITH_LOOP
++                    if (superseded_by(found[i].e, found[j].e.live.ids, found[j].e.live.imgs, found[j].e.cvec,
++                                      found[j].e.loop_key, found[j].e.checkpoints)) {
++#else
++                    if (superseded_by(found[i].e, found[j].e.live.ids, found[j].e.live.imgs, found[j].e.cvec,
++                                      found[j].e.checkpoints)) {
++#endif
++                        stale[i] = true;
++                        break;
++                    }
++                }
++            }
++            std::vector<Found> kept;
++            kept.reserve(found.size());
++            for (size_t i = 0; i < found.size(); ++i) {
++                if (!stale[i]) { kept.push_back(std::move(found[i])); continue; }
++                std::error_code e2;
++                fs::remove(found[i].e.file, e2);
++                fs::remove(meta_path(found[i].e.file), e2);
++            }
++            found = std::move(kept);
++        }
+         for (auto& f : found) {
+             f.e.serial = prefix | f.e.serial;
+             if (peer && index_locked(f.e.serial) != SIZE_MAX) continue;   // (listed by an earlier look)
+@@ -842,6 +899,7 @@ private:
+         return s;
+     }
+     mutable std::mutex mu_;
++    mutable std::mutex write_mu_;
+     SpillNamespace ns_;
+     /// another replica's SSD tier folder (read-only) and where it lives
+     struct Peer { std::filesystem::path path; std::unique_ptr<SpillNamespace> ns; };
+diff --git a/engine/src/core/conversation_spill_test.cpp b/engine/src/core/conversation_spill_test.cpp
+index f60793c..bd8c70f 100644
+--- a/engine/src/core/conversation_spill_test.cpp
++++ b/engine/src/core/conversation_spill_test.cpp
+@@ -68,6 +68,7 @@ int main() {
+         const uint64_t cap = uint64_t(5) << 20;   // three entries (about 1 MiB each, 2 MiB reserved per write)
+         std::string e;
+         size_t cleaned = 0, adopted = 99;
++        fs::path crash_old_file;
+         {   // run 0: another model leaves an entry
+             ConversationSpill s;
+             check(s.open(proot, cap, e, &cleaned, &B, &adopted) && s.persistent() && adopted == 0, "persist: a first run on a new root");
+@@ -109,7 +110,17 @@ int main() {
+             // supersede: the same conversation grown replaces its prefix; an entry that is no prefix is never removed for it
+             const auto old = s.best(std::vector<int32_t>{1, 2, 3, 4, 0}, {}, true);
+             const fs::path oldf = s.find(old.serial)->file;
++            crash_old_file = oldf;
++            const fs::path oldm = fs::path(oldf).replace_extension(".meta");
++            const fs::path backupf = proot / "old-before-replace.session";
++            const fs::path backupm = proot / "old-before-replace.meta";
++            fs::copy_file(oldf, backupf, fs::copy_options::overwrite_existing, ec);
++            fs::copy_file(oldm, backupm, fs::copy_options::overwrite_existing, ec);
+             check(s.put(img({1, 2, 3, 4, 5, 6}, 6), A, e) && s.size() == 3 && !fs::exists(oldf) && !s.find(old.serial), "supersede: P+Q replaces P");
++            fs::copy_file(backupf, oldf, fs::copy_options::overwrite_existing, ec);
++            fs::copy_file(backupm, oldm, fs::copy_options::overwrite_existing, ec);
++            fs::remove(backupf, ec);
++            fs::remove(backupm, ec);
+             check(s.best(std::vector<int32_t>{20, 21, 0}, {}, true).tokens == 2 && s.best(std::vector<int32_t>{30, 31, 0}, {}, true).tokens == 2,
+                   "supersede: entries that are no prefix stay");
+             check(s.best(std::vector<int32_t>{1, 2, 3, 4, 5, 6, 0}, {}, true).tokens == 6, "supersede: the grown one serves the resume");
+@@ -118,7 +129,8 @@ int main() {
+             ConversationSpill s;
+             std::string e2;
+             size_t ad = 0;
+-            check(s.open(proot, cap, e2, nullptr, &A, &ad), "drop: open");
++            check(s.open(proot, cap, e2, nullptr, &A, &ad) && ad == 3 && s.size() == 3 && !fs::exists(crash_old_file),
++                  "adopt: a crash-left old prefix is removed after the newer checkpoint is adopted");
+             while (s.size() > 0) s.drop(0);
+             check(s.put(img({1, 2, 3}, 1), A, e2) && s.put(img({50, 51}, 2), A, e2) && s.size() == 2, "drop: two spilled");
+             const auto old = s.best(std::vector<int32_t>{1, 2, 3, 0}, {}, true);
+@@ -157,13 +169,11 @@ int main() {
+             uint64_t peak = 0;
+             size_t most_files = 0;
+             std::vector<int32_t> x = {1, 2, 3}, y = {500, 501, 502};
+-            for (int turn = 0; turn < 40; ++turn) {   // agent X and agent Y, each appending a turn, parked one whole snapshot per turn
++            for (int turn = 0; turn < 40; ++turn) {   // each append commits before replacing its previous SSD checkpoint
+                 x.push_back(10 + turn);
+-                (void) s.drop_superseded(x, {}, true);
+                 SavedConversation sx = img(x, 1);
+                 within_cap = within_cap && s.put(std::move(sx), A, e3);
+                 y.push_back(600 + turn);
+-                (void) s.drop_superseded(y, {}, true);
+                 SavedConversation sy = img(y, 2);
+                 within_cap = within_cap && s.put(std::move(sy), A, e3);
+                 peak = std::max<uint64_t>(peak, s.bytes());
+@@ -205,6 +215,39 @@ int main() {
+             ConversationSpill t;
+             check(t.open(proot, cap, e, nullptr, &A, &adopted) && adopted == 1 && !fs::exists(f0), "damage: a cut index file drops its entry");
+         }
++        {   // A failed replacement must preserve the prior durable checkpoint, including when the cap cannot hold both copies.
++            const fs::path txroot = fs::temp_directory_path() / ("strata-spill-atomic-" + std::to_string(std::random_device{}()));
++            const SessionFileIdentity txid{0xc1, 0xd2};
++            ConversationSpill tx;
++            std::string txerr;
++            auto payload = [](std::vector<int32_t> ids, size_t mib, uint8_t fill) {
++                SavedConversation s;
++                s.live.ids = std::move(ids);
++                s.live.gdn.assign(mib << 20, fill);
++                s.cvec = true;
++                return s;
++            };
++            const uint64_t tight_cap = uint64_t(3) << 20;
++            check(tx.open(txroot, tight_cap, txerr, nullptr, &txid, &adopted) && tx.put(payload({1, 2}, 1, 1), txid, txerr),
++                  "atomic: first checkpoint fits the tier");
++            const auto first = tx.best(std::vector<int32_t>{1, 2, 0}, {}, true);
++            const fs::path first_file = tx.find(first.serial)->file;
++            const fs::path blocked_meta = tx.dir() / "conv-2.meta";
++            fs::create_directory(blocked_meta, ec);
++            check(!ec && !tx.put(payload({1, 2, 3}, 1, 2), txid, txerr) && tx.size() == 1 && fs::exists(first_file) &&
++                  tx.best(std::vector<int32_t>{1, 2, 0}, {}, true).tokens == 2,
++                  "atomic: metadata write failure keeps the old checkpoint");
++            fs::remove(blocked_meta, ec);
++            check(!tx.put(payload({1, 2, 3}, 3, 3), txid, txerr) && tx.size() == 1 && fs::exists(first_file),
++                  "atomic: an update larger than the tier keeps the old checkpoint");
++            tx.close();
++            ConversationSpill restored;
++            check(restored.open(txroot, tight_cap, txerr, nullptr, &txid, &adopted) && adopted == 1 &&
++                  restored.best(std::vector<int32_t>{1, 2, 0}, {}, true).tokens == 2,
++                  "atomic: restart restores the prior checkpoint after a refused update");
++            restored.close();
++            fs::remove_all(txroot, ec);
++        }
+         fs::remove_all(proot, ec);
+     }
+     fs::remove_all(root, ec);
+@@ -245,7 +288,7 @@ int main() {
+     std::string err;
+     check(!SpillNamespace().open(root / "notes.txt" / "sub", err) && !err.empty(), "a root that cannot be a folder is refused with a reason");
+ 
+-    {   // an agent conversation (its reply re-rendered by the client): the parked newer snapshot deletes the spilled older one
++    {   // a fork with a re-rendered reply is ambiguous without a session id, so the disk tier keeps both branch checkpoints
+         auto agent = [](std::vector<int32_t> ids, std::vector<std::vector<int32_t>> ckpts) {
+             SavedConversation s;
+             s.live.ids = std::move(ids);
+@@ -264,23 +307,38 @@ int main() {
+         const fs::path d = fs::temp_directory_path() / ("strata-spill-agent-" + std::to_string(std::random_device{}()));
+         const SessionFileIdentity id{31, 41};
+         std::string er;
++        size_t branch_adopted = 0;
+         ConversationSpill sp;
+-        check(sp.open(d, uint64_t(64) << 20, er), "agent: the tier opens");
++        check(sp.open(d, uint64_t(64) << 20, er, nullptr, &id, &branch_adopted), "agent: the tier opens");
+         const auto older = join(join(root, body), old_tail);
+         check(sp.put(agent(older, {root, mid, join(join(root, body), std::vector<int32_t>(old_tail.begin(), old_tail.begin() + 10))}), id, er) &&
+               sp.size() == 1, "agent: the older snapshot is spilled");
+         const auto next = join(join(join(root, body), new_tail), std::vector<int32_t>{700, 701});
+-        const ConversationCheckpoint kroot = [&] { ConversationCheckpoint c; c.ids = root; return c; }();
+-        const ConversationCheckpoint kmid = [&] { ConversationCheckpoint c; c.ids = mid; return c; }();
+-#ifdef STRATA_WITH_LOOP
+-#define SPILL_CHAIN(...) 0, __VA_ARGS__
+-#else
+-#define SPILL_CHAIN(...) __VA_ARGS__
+-#endif
+-        check(sp.drop_superseded(next, {}, true).empty() && sp.size() == 1, "agent: without the chain nothing is known");
+-        check(sp.drop_superseded(next, {}, true, SPILL_CHAIN({kroot})).empty() && sp.size() == 1, "agent: a chain without the checkpoint keeps it");
+-        check(sp.drop_superseded(next, {}, true, SPILL_CHAIN({kroot, kmid})) == std::vector<size_t>({older.size()}) && sp.size() == 0,
+-              "agent: the chain holds the deepest checkpoint the new prompt extends: deleted");
++        check(sp.put(agent(next, {root, mid}), id, er) && sp.size() == 2,
++              "agent: a divergent fork creates a second disk entry");
++        std::vector<int32_t> resumed_old = older, resumed_new = next;
++        resumed_old.push_back(-1);
++        resumed_new.push_back(-1);
++        check(sp.best(resumed_old, {}, true).tokens == (int64_t) older.size() &&
++              sp.best(resumed_new, {}, true).tokens == (int64_t) next.size(),
++              "agent: both divergent branches match their own prefix");
++        std::vector<int32_t> appended = next;
++        appended.push_back(702);
++        check(sp.put(agent(appended, {root, mid}), id, er) && sp.size() == 2,
++              "agent: appending to a fork replaces that branch only");
++        std::vector<int32_t> resumed_appended = appended;
++        resumed_appended.push_back(-1);
++        check(sp.best(resumed_old, {}, true).tokens == (int64_t) older.size() &&
++              sp.best(resumed_appended, {}, true).tokens == (int64_t) appended.size(),
++              "agent: the original branch survives its sibling's update");
++        check(sp.size() == 2, "agent: shared checkpoints do not merge a divergent disk branch");
++        sp.close();
++        ConversationSpill after_restart;
++        check(after_restart.open(d, uint64_t(64) << 20, er, nullptr, &id, &branch_adopted) && branch_adopted == 2 &&
++              after_restart.size() == 2 && after_restart.best(resumed_old, {}, true).tokens == (int64_t) older.size() &&
++              after_restart.best(resumed_appended, {}, true).tokens == (int64_t) appended.size(),
++              "agent: both branch checkpoints survive restart");
++        after_restart.close();
+         std::error_code ec2;
+         fs::remove_all(d, ec2);
+     }
+diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
+index 6aedc6f..aac9db5 100644
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -18802,16 +18802,9 @@ int main(int argc, char** argv) {
+                 if (dropped)
+                     std::fprintf(stderr, "strata serve: conversation cache: dropped %zu superseded cop%s of this "
+                                  "conversation; parked=%zu\n", dropped, dropped == 1 ? "y" : "ies", conversations.size());
+-                // a longer snapshot of the same conversation makes the older ones useless, in RAM and on the SSD tier alike
+-                // (never spilled, and a spilled one is deleted with its index file)
+-                if (spill.enabled()) {
+-#ifdef STRATA_WITH_LOOP
+-                    const auto on_ssd = spill.drop_superseded(src.ids, src.imgs, src.cvec, src.loop_key, src.checks);
+-#else
+-                    const auto on_ssd = spill.drop_superseded(src.ids, src.imgs, src.cvec, src.checks);
+-#endif
+-                    gone.insert(gone.end(), on_ssd.begin(), on_ssd.end());
+-                }
++                // The SSD tier owns its replacement transaction: it writes and indexes the new image before
++                // removing any exact-prefix snapshot. Keeping the old disk checkpoint here protects it from
++                // a failed or interrupted spill. The RAM tier can still drop its superseded copies above.
+                 for (const size_t n : gone)
+                     std::fprintf(stderr, "strata serve: conversation cache: dropped superseded snapshot %zu tokens (extended by %zu)\n",
+                                  n, src.ids.size());
+diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
+index aa121ff..38b97d2 100644
+--- a/tools/docker/Dockerfile.src
++++ b/tools/docker/Dockerfile.src
+@@ -54,6 +54,7 @@ RUN set -e; \
+     ling=OFF; lingarch=""; if [ "$BUILD_LING32" = "1" ]; then ling=ON; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do if [ "$a" -ge 75 ]; then lingarch="$lingarch;${a}-real"; fi; done; lingarch="${lingarch#;};$last-virtual"; fi; \
+     /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+         -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
++        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+         -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
+         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+     . tools/packaging/engine_targets.sh; targets=$(engine_targets /venv/bin/cmake build); \
+@@ -63,7 +64,8 @@ RUN set -e; \
+     /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
+     if [ "$BUILD_VISION" = "1" ]; then \
+       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
+-          -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
++          -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
++          "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+       /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
+     fi
+ RUN set -e; \

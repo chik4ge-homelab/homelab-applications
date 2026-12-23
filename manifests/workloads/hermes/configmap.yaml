@@ -40,8 +40,8 @@ data:
           },
           "models": [
             {
-              "id": "mistral-5-nano-lamq-24gb",
-              "name": "Mistral 5 Nano IQ2_XXS",
+              "id": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+              "name": "Qwen4 35B A3B IQ3_XXS",
               "reasoning": false,
               "input": ["text", "image"],
               "contextWindow": 262144,

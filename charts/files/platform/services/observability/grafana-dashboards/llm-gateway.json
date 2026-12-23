@@ -1,6 +1,6 @@
 {
   "uid": "llm-gateway-overview",
-  "title": "Llama.cpp",
+  "title": "Qwen4 35B A3B (Strata)",
   "description": "Llama.cpp inference performance, MTP, disk KV cache, GPU and container resources.",
   "tags": [
     "llm-gateway",
@@ -20,7 +20,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "Llama.cpp health",
+      "title": "Strata Qwen4 health",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -33,7 +33,7 @@
     },
     {
       "type": "stat",
-      "title": "Llama metrics scrape",
+      "title": "Strata metrics scrape",
       "description": "Successful authenticated scrape of the llama-server metrics endpoint.",
       "datasource": {
         "type": "prometheus",
@@ -111,7 +111,7 @@
     },
     {
       "type": "stat",
-      "title": "Ready Llama pods",
+      "title": "Ready Qwen4 pods",
       "description": "Ready llama-cpp pods.",
       "datasource": {
         "type": "prometheus",
@@ -630,8 +630,8 @@
     },
     {
       "type": "timeseries",
-      "title": "MTP acceptance",
-      "description": "Accepted draft tokens divided by proposed draft tokens. No value appears when no drafts are proposed.",
+      "title": "DFlash2 draft acceptance ratio",
+      "description": "Accepted DFlash2 draft tokens divided by offered draft tokens.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -690,7 +690,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:spec_decode_num_accepted_tokens_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(llamacpp:spec_decode_num_draft_tokens_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
+          "expr": "sum by (pod) (rate(strata:drafts_accepted_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(strata:drafts_offered_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
           "legendFormat": "{{pod}}",
           "refId": "A",
           "range": true,
@@ -868,8 +868,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Disk cache size",
-      "description": "Size of the llama-server disk prompt cache.",
+      "title": "Persistent checkpoint disk usage",
+      "description": "Bytes occupied by persisted session and metadata checkpoint files on the Ceph PVC.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -928,7 +928,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (llamacpp:prompt_cache_disk_bytes{job=\"llama-cpp\"})",
+          "expr": "sum by (pod) (strata_spill_checkpoint_bytes{job=\"llama-cpp\"})",
           "legendFormat": "Disk bytes {{pod}}",
           "refId": "A",
           "range": true,
@@ -939,7 +939,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Disk cache operations per hour",
+      "title": "Conversation spill operations per hour",
       "description": "Save, load and eviction rates extrapolated to one hour from the selected rate interval.",
       "datasource": {
         "type": "prometheus",
@@ -999,8 +999,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_saves_total{job=\"llama-cpp\"}[$__rate_interval])) * 3600",
-          "legendFormat": "Saves/h {{pod}}",
+          "expr": "sum by (pod) (rate(strata:conversation_cache_parks_total{job=\"llama-cpp\"}[$__rate_interval])) * 3600",
+          "legendFormat": "Parked/h",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1011,8 +1011,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_loads_total{job=\"llama-cpp\"}[$__rate_interval])) * 3600",
-          "legendFormat": "Loads/h {{pod}}",
+          "expr": "sum by (pod) (rate(strata:conversation_cache_restores_total{job=\"llama-cpp\"}[$__rate_interval])) * 3600",
+          "legendFormat": "Restored/h",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1023,8 +1023,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_evictions_total{job=\"llama-cpp\"}[$__rate_interval])) * 3600",
-          "legendFormat": "Evictions/h {{pod}}",
+          "expr": "sum by (pod) (rate(strata:conversation_cache_evictions_total{job=\"llama-cpp\"}[$__rate_interval])) * 3600",
+          "legendFormat": "Evicted/h",
           "refId": "C",
           "range": true,
           "instant": false
@@ -1034,7 +1034,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Disk cache I/O",
+      "title": "Reused prompt tokens per second",
       "description": "Bytes written to and read from the disk prompt cache per second.",
       "datasource": {
         "type": "prometheus",
@@ -1048,7 +1048,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "Bps",
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
           },
@@ -1094,21 +1094,9 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_save_bytes_total{job=\"llama-cpp\"}[$__rate_interval]))",
-          "legendFormat": "Write {{pod}}",
+          "expr": "sum by (pod) (rate(llamacpp:prompt_tokens_cached_total{job=\"llama-cpp\"}[$__rate_interval]))",
+          "legendFormat": "Reused tokens/s {{pod}}",
           "refId": "A",
-          "range": true,
-          "instant": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "PAE45454D0EDB9216"
-          },
-          "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_load_bytes_total{job=\"llama-cpp\"}[$__rate_interval]))",
-          "legendFormat": "Read {{pod}}",
-          "refId": "B",
           "range": true,
           "instant": false
         }
@@ -1117,8 +1105,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Mean disk cache operation time",
-      "description": "Total operation seconds divided by operation count within the rate interval. Idle intervals have no value.",
+      "title": "Time to first token",
+      "description": "Median and p95 time to first token, measured by Strata through the OpenAI-compatible server.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -1177,8 +1165,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_save_seconds_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(llamacpp:prompt_cache_disk_saves_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
-          "legendFormat": "Save {{pod}}",
+          "expr": "histogram_quantile(0.50, sum by (le, pod) (rate(vllm:time_to_first_token_seconds_bucket{job=\"strata-qwen\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{pod}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1189,8 +1177,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (rate(llamacpp:prompt_cache_disk_load_seconds_total{job=\"llama-cpp\"}[$__rate_interval])) / (sum by (pod) (rate(llamacpp:prompt_cache_disk_loads_total{job=\"llama-cpp\"}[$__rate_interval])) > 0)",
-          "legendFormat": "Load {{pod}}",
+          "expr": "histogram_quantile(0.95, sum by (le, pod) (rate(vllm:time_to_first_token_seconds_bucket{job=\"strata-qwen\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{pod}}",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1200,8 +1188,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Disk cache files",
-      "description": "Number of files in the disk prompt cache directory.",
+      "title": "Persistent conversation checkpoint files",
+      "description": "One effective .session file per persisted conversation; appended turns replace the older prefix checkpoint.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -1260,7 +1248,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "sum by (pod) (llamacpp:prompt_cache_disk_files{job=\"llama-cpp\"})",
+          "expr": "sum by (pod) (strata_spill_checkpoint_files{job=\"llama-cpp\"})",
           "legendFormat": "{{pod}}",
           "refId": "A",
           "range": true,
@@ -1580,7 +1568,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Llama CPU",
+      "title": "Strata CPU",
       "description": "Llama.cpp container CPU cores.",
       "datasource": {
         "type": "prometheus",
@@ -1651,7 +1639,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Llama memory",
+      "title": "Strata memory",
       "description": "Llama.cpp container working set.",
       "datasource": {
         "type": "prometheus",

@@ -7,7 +7,7 @@ import urllib.request
 
 
 UPSTREAM_MODELS_URL = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1/models"
-EXPECTED_MODEL_ID = "mistral-5-nano-lamq-24gb"
+UPSTREAM_MODEL_ID = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
 UPSTREAM_API_BASE = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1"
 JULIA_API_BASE = "http://julia-systemone-api.llm-gateway.svc.cluster.local:8080/v1"
 JULIA_API_KEY_PLACEHOLDER = "systemone-only-no-chat-endpoint"
@@ -36,19 +36,19 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
                 for item in payload.get("data", [])
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
             ]
-            if EXPECTED_MODEL_ID in model_ids:
-                return [EXPECTED_MODEL_ID]
+            if UPSTREAM_MODEL_ID in model_ids:
+                return [UPSTREAM_MODEL_ID]
         except (OSError, ValueError, urllib.error.URLError):
             pass
         time.sleep(3)
 
     if allow_empty:
         print(
-            "Nano model discovery timed out; continuing with the configured model",
+            "Qwen4 model discovery timed out; continuing with the configured model",
             file=sys.stderr,
         )
         return []
-    raise RuntimeError("upstream model discovery failed")
+    raise RuntimeError("Qwen4 upstream model discovery failed")
 
 
 def build_config(model_ids: list[str]) -> dict:
@@ -56,7 +56,7 @@ def build_config(model_ids: list[str]) -> dict:
         {
             "model_name": model_id,
             "litellm_params": {
-                "model": f"openai/{model_id}",
+                "model": f"openai/{UPSTREAM_MODEL_ID}",
                 "api_base": UPSTREAM_API_BASE,
                 "api_key": "os.environ/STRATA_API_KEY",
             },

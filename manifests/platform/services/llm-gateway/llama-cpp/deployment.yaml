@@ -25,150 +25,68 @@ spec:
       nodeSelector:
         kubernetes.io/hostname: k8s-w-edelweiss
       runtimeClassName: nvidia
+      imagePullSecrets:
+        - name: strata-ghcr-pull
       tolerations:
         - key: chik4ge.me/gpu
           operator: Equal
           value: "true"
           effect: PreferNoSchedule
-      initContainers:
-        - name: stage
-          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
-          command: ["python", "/config/mistral5-xxs-stage.py"]
-          resources:
-            requests:
-              cpu: "1"
-              memory: 1Gi
-            limits:
-              memory: 2Gi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            seccompProfile:
-              type: RuntimeDefault
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              readOnly: true
-            - name: model
-              mountPath: /bench
-              readOnly: true
-            - name: scratch
-              mountPath: /scratch
-            - name: kv-cache
-              mountPath: /kv-cache
       containers:
-        - name: mistral5-gguf
-          image: pytorch/pytorch:2.14.0-cuda13.0-cudnn9-runtime@sha256:9c99fafa01edfaa3d16da8c209b38b5970bb6fd6e72725ef60efc901489f70c6
+        - name: strata-qwen4
+          image: ghcr.io/chik4ge-homelab/strata-qwen4:123c8add89245401c8ee9089ab786f7e4107ae01
           imagePullPolicy: IfNotPresent
-          command: ["/scratch/runtime/llama/llama-server"]
-          args:
-            - "-m"
-            - /scratch/text-fixed.gguf
-            - --mmproj
-            - /scratch/vision-q8.gguf
-            - --no-mmproj-offload
-            - --fit
-            - "off"
-            - -ngl
-            - all
-            - -cmoe
-            - -ot
-            - token_embd.weight=CPU
-            - "-c"
-            - "262144"
-            - "-np"
-            - "1"
-            - -ctk
-            - q4_0
-            - -ctv
-            - q4_0
-            - -fa
-            - "on"
-            - "-b"
-            - "2560"
-            - -ub
-            - "640"
-            - "-t"
-            - "8"
-            - -tb
-            - "8"
-            - --cache-ram
-            - "1536"
-            - --cache-disk
-            - /kv-cache/mistral5-xxs-autosave-v1
-            - --cache-disk-max-size
-            - "24576"
-            - --cache-disk-min-tokens
-            - "1024"
-            - --ctx-checkpoints
-            - "4"
-            - --metrics
-            - --load-mode
-            - none
-            - --moe-cache-mib
-            - "768"
-            - --moe-cache-cpu-share
-            - "0"
-            - --spec-type
-            - draft-mtp
-            - --spec-draft-n-max
-            - "3"
-            - --spec-draft-n-ubatch
-            - "128"
-            - --spec-draft-type-k
-            - q4_0
-            - --spec-draft-type-v
-            - q4_0
-            - --jinja
-            - --reasoning
-            - auto
-            - --reasoning-effort
-            - low
-            - --alias
-            - mistral-5-nano-lamq-24gb
-            - --host
-            - 0.0.0.0
-            - --port
-            - "8000"
           env:
-            - name: LLAMA_PROMPT_DISK_AUTOSAVE
-              value: "1"
-            - name: LLAMA_NEMO_ADAPTIVE_MTP
-              value: "1"
-            - name: GGML_CUDA_NEMO_INDEXER_MMA
-              value: "1"
-            - name: LLAMA_NEMO_SPARSE
-              value: "1"
-            - name: LLAMA_NEMO_SPARSE_PREFILL
-              value: "1"
-            - name: LLAMA_NEMO_MTP_KV_ONLY
-              value: "1"
-            - name: LD_LIBRARY_PATH
-              value: /scratch/runtime/llama:/usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib
-            - name: LLAMA_API_KEY
+            - name: FAMILY
+              value: qwen4-35b-a3b
+            - name: MODEL
+              value: GSQ-RCO-IQ3_XXS
+            - name: MODEL_PATH
+              value: /data/Strata-data/models/qwen4-35b-a3b
+            - name: CONTEXT
+              value: 256k
+            - name: PARALLEL
+              value: "2"
+            - name: KV
+              value: int8
+            - name: VISION
+              value: cpu
+            - name: DRAFTING
+              value: dflash2
+            - name: DRAFT_VOCAB
+              value: cjk
+            - name: TUNE
+              value: quick
+            - name: PRESET
+              value: homelab-qwen4
+            - name: PORT
+              value: "8000"
+            - name: API_KEY
               valueFrom:
                 secretKeyRef:
                   name: llm-gateway-api-key
                   key: api-key
+            - name: STRATA_SET
+              value: >-
+                prefill=auto expert-cache=auto vram-reserve-mib=512 ple-io=direct
+                conversation-cache-mib=4096 conversation-cache-slots=2
+                conversation-spill-persist=on conversation-spill-idle-s=20
+                conversation-spill-mib=16384
           ports:
             - name: llama-http
               containerPort: 8000
           volumeMounts:
-            - name: scratch
-              mountPath: /scratch
-              readOnly: true
-            - name: kv-cache
-              mountPath: /kv-cache
+            - name: qwen-data
+              mountPath: /data
           resources:
             requests:
               cpu: "2"
               memory: 32Gi
-              ephemeral-storage: 36Gi
+              ephemeral-storage: 8Gi
               nvidia.com/gpu: "1"
             limits:
               memory: 32Gi
-              ephemeral-storage: 38Gi
+              ephemeral-storage: 10Gi
               nvidia.com/gpu: "1"
           securityContext:
             allowPrivilegeEscalation: false
@@ -184,9 +102,9 @@ spec:
           readinessProbe:
             exec:
               command:
-                - python
+                - python3
                 - -c
-                - 'import os, urllib.request; r=urllib.request.Request("http://127.0.0.1:8000/health", headers={"Authorization": "Bearer "+os.environ["LLAMA_API_KEY"]}); urllib.request.urlopen(r, timeout=5).read()'
+                - 'import os, urllib.request; r=urllib.request.Request("http://127.0.0.1:8000/health", headers={"Authorization": "Bearer "+os.environ["API_KEY"]}); urllib.request.urlopen(r, timeout=5).read()'
             periodSeconds: 10
             timeoutSeconds: 8
           livenessProbe:
@@ -195,17 +113,43 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 6
+        - name: spill-metrics
+          image: ghcr.io/chik4ge-homelab/strata-qwen4:123c8add89245401c8ee9089ab786f7e4107ae01
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/strata/terminal/python/bin/python3
+            - /metrics/spill-metrics.py
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          ports:
+            - name: spill-metrics
+              containerPort: 9109
+          volumeMounts:
+            - name: qwen-data
+              mountPath: /data
+              readOnly: true
+            - name: spill-metrics-script
+              mountPath: /metrics
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
       volumes:
-        - name: config
+        - name: qwen-data
+          persistentVolumeClaim:
+            claimName: qwen4-strata-online-cache
+        - name: spill-metrics-script
           configMap:
-            name: mistral5-xxs-runtime
-        - name: model
-          persistentVolumeClaim:
-            claimName: mistral5-xxs-benchmark
-            readOnly: true
-        - name: scratch
-          emptyDir:
-            sizeLimit: 36Gi
-        - name: kv-cache
-          persistentVolumeClaim:
-            claimName: llama-cpp-cache
+            name: strata-spill-metrics
+            defaultMode: 0444

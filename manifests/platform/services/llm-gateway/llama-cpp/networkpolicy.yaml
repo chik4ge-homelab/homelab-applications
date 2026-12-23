@@ -31,3 +31,5 @@ spec:
         - ports:
             - port: "8000"
               protocol: TCP
+            - port: "9109"
+              protocol: TCP
