@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: self-hosted-s
+    runs-on: ubuntu-latest
     steps:
       - name: Check out homelab config
         uses: actions/checkout@v4
