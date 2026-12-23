@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/build-strata-qwen4.yml
       - manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch
+      - manifests/platform/services/llm-gateway/litellm/scripts/discover_models.py
+      - manifests/platform/services/llm-gateway/litellm/scripts/test_discover_models.py
 
 permissions:
   contents: read
@@ -31,6 +33,9 @@ jobs:
             "$STRATA_DIR/engine/src/core/conversation_file.cpp" -pthread \
             -o /tmp/conversation_spill_test
           /tmp/conversation_spill_test
+          python3 "$STRATA_DIR/terminal/serve/test_spill_identity.py"
+          PYTHONPATH="$GITHUB_WORKSPACE/manifests/platform/services/llm-gateway/litellm/scripts" \
+            python3 -m unittest test_discover_models -v
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
