@@ -36,7 +36,8 @@ data:
             "supportsReasoningEffort": true,
             "supportsUsageInStreaming": false,
             "supportsStrictMode": false,
-            "maxTokensField": "max_tokens"
+            "maxTokensField": "max_tokens",
+            "sendSessionAffinityHeaders": true
           },
           "models": [
             {
