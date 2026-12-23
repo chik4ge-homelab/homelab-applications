@@ -1051,7 +1051,7 @@ index 0000000..a05edbb
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
-index aa121ff..ea1993b 100644
+index aa121ff..c6b87ca 100644
 --- a/tools/docker/Dockerfile.src
 +++ b/tools/docker/Dockerfile.src
 @@ -40,6 +40,7 @@ ARG CUDA_ARCHITECTURES="75;80;86;89;120"
@@ -1086,7 +1086,7 @@ index aa121ff..ea1993b 100644
      fi; \
 +    if [ "$BUILD_Q4_LITE" = "1" ]; then \
 +      VARIANT=cuda13 ARCHS="$CUDA_ARCHITECTURES" BUILD=/src/build-q4-lite OUT=/tmp/out-q4-lite PYTHON=/venv/bin/python3 SHAPE=q4_lite \
-+        tools/packaging/build_cuda_linux.sh; \
++        /bin/sh tools/packaging/build_cuda_linux.sh; \
 +      mkdir -p /shapes/q4_lite/engine; \
 +      cp -a /tmp/out-q4-lite/. /shapes/q4_lite/engine/; \
 +    fi; \
