@@ -1,0 +1,58 @@
+name: Build Strata Qwen4 CUDA image
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/build-strata-qwen4.yml
+      - manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: self-hosted-s
+    steps:
+      - name: Check out homelab config
+        uses: actions/checkout@v4
+
+      - name: Check out pinned Strata source and apply cache patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          STRATA_DIR="$GITHUB_WORKSPACE/.strata-src"
+          git clone --filter=blob:none https://github.com/Niko1221/Strata.git "$STRATA_DIR"
+          git -C "$STRATA_DIR" checkout dcdffb052c29d7268b7ada8e3e761ba32f438170
+          git -C "$STRATA_DIR" apply "$GITHUB_WORKSPACE/manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch"
+          g++ -std=c++20 -O1 -I"$STRATA_DIR/engine/include" \
+            "$STRATA_DIR/engine/src/core/conversation_spill_test.cpp" \
+            "$STRATA_DIR/engine/src/core/conversation_file.cpp" -pthread \
+            -o /tmp/conversation_spill_test
+          /tmp/conversation_spill_test
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and publish pinned Strata image
+        uses: docker/build-push-action@v6
+        with:
+          context: .strata-src
+          file: .strata-src/tools/docker/Dockerfile.src
+          push: true
+          tags: ghcr.io/chik4ge-homelab/strata-qwen4:${{ github.sha }}
+          build-args: |
+            STRATA_COMMIT=dcdffb052c29d7268b7ada8e3e761ba32f438170
+            CUDA_ARCHITECTURES=86
+            BUILD_HY4=0
+            BUILD_INKLING=0
+          cache-from: type=gha,scope=strata-qwen4
+          cache-to: type=gha,mode=max,scope=strata-qwen4
