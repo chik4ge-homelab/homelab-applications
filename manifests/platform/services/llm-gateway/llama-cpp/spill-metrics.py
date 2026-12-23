@@ -2,6 +2,7 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import signal
 
 
 ROOT = Path("/data/Strata-data/conversation-spill")
@@ -50,4 +51,20 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-ThreadingHTTPServer(("0.0.0.0", 9109), Handler).serve_forever()
+server = ThreadingHTTPServer(("0.0.0.0", 9109), Handler)
+# The exporter is PID 1 in its container. PID 1 ignores signals whose default
+# action is termination, so install an explicit handler for Kubernetes shutdown.
+server.daemon_threads = True
+server.block_on_close = False
+
+
+def stop(_signum: int, _frame: object) -> None:
+    raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+try:
+    server.serve_forever(poll_interval=0.2)
+finally:
+    server.server_close()
