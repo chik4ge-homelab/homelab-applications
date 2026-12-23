@@ -58,7 +58,7 @@ spec:
             - name: TUNE
               value: skip
             - name: PRESET
-              value: homelab-qwen4
+              value: homelab-qwen4-runtime
             - name: PORT
               value: "8000"
             - name: API_KEY
