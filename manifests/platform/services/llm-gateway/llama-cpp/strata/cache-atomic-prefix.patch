@@ -897,14 +897,14 @@ index 6aedc6f..b29f1ad 100644
                  const auto sp_entry = sp.tokens > 0 ? spill.find(sp.serial) : std::nullopt;
                  if (sp_entry && sp.tokens > std::max({resume, slot_tokens, parked.tokens}) && spill_id) {
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 8a94425..9846c87 100644
+index 8a94425..8a4b1a9 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -928,6 +928,44 @@ def configure_batch_telemetry_env(env: dict, cfg: dict, override: bool | None) -
+@@ -928,6 +928,61 @@ def configure_batch_telemetry_env(env: dict, cfg: dict, override: bool | None) -
          env.pop("STRATA_BATCH_TELEMETRY", None)
  
  
-+def spill_request_identity(req: dict) -> tuple[str, str]:
++def spill_request_identity(req: dict, request_headers=None) -> tuple[str, str]:
 +    """Return opaque durable-cache keys from LiteLLM-authenticated metadata.
 +
 +    The scope is mandatory: session IDs are caller controlled and must never
@@ -935,6 +935,23 @@ index 8a94425..9846c87 100644
 +    if not isinstance(session_id, str) or not session_id or len(session_id) > 4096:
 +        session_id = req.get("litellm_session_id")
 +    if not isinstance(session_id, str) or not session_id or len(session_id) > 4096:
++        # Pi's OpenAI-compatible provider sends this stable ID as HTTP headers
++        # (session_id and x-session-affinity); some LiteLLM builds expose those
++        # headers under metadata.headers, others forward them to the provider.
++        # Read only known session headers. A request-id alone is deliberately
++        # excluded because many clients change it on every turn.
++        for source in (metadata.get("headers"), request_headers):
++            if not hasattr(source, "items"):
++                continue
++            headers = {str(k).lower(): v for k, v in source.items() if isinstance(k, str)}
++            for name in ("x-litellm-session-id", "session_id", "x-session-affinity", "x-session-id"):
++                candidate = headers.get(name)
++                if isinstance(candidate, str) and candidate and len(candidate) <= 4096:
++                    session_id = candidate
++                    break
++            if isinstance(session_id, str) and session_id and len(session_id) <= 4096:
++                break
++    if not isinstance(session_id, str) or not session_id or len(session_id) > 4096:
 +        return scope_hex, ""
 +    session = hashlib.sha256(b"strata-spill-session-v1\0" + scope + b"\0" + session_id.encode("utf-8")).digest()[:8]
 +    if not any(session):
@@ -945,7 +962,7 @@ index 8a94425..9846c87 100644
  class StrataEngine:
      """The resident engine: `strata --serve` reads `GEN <max_new> <ids>` lines and streams `T <id>` lines, then
      `DONE ...`.  Requests are serialized by the service's FIFO, so one pipe is enough.
-@@ -1812,6 +1850,12 @@ class StrataEngine:
+@@ -1812,6 +1867,12 @@ class StrataEngine:
              if ids:
                  # only these ids are printed; the engine's comma-separated list, renormalised below
                  keys += " allowed=" + ",".join(str(i) for i in ids)
@@ -958,7 +975,7 @@ index 8a94425..9846c87 100644
          return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))
  
      @staticmethod
-@@ -9929,7 +9973,16 @@ def make_handler(svc: Service):
+@@ -9929,7 +9990,16 @@ def make_handler(svc: Service):
                               "timings": timings})
  
          def _openai(self, req):
@@ -968,7 +985,7 @@ index 8a94425..9846c87 100644
 +            # forged user_api_key_* metadata and re-adds authenticated values.
 +            req.pop("_strata_spill_scope", None)
 +            req.pop("_strata_spill_session", None)
-+            scope, session = spill_request_identity(req)
++            scope, session = spill_request_identity(req, self.headers)
 +            if scope:
 +                req["_strata_spill_scope"] = scope
 +                if session:
@@ -976,6 +993,63 @@ index 8a94425..9846c87 100644
              ck = req.get("prompt_cache_key")                  # OpenAI: a string the client groups requests by: checked and otherwise ignored (a slot is chosen by what it holds of the prompt, never by a key)
              if ck is not None and (not isinstance(ck, str) or len(ck) > 1024):
                  raise ValueError("prompt_cache_key must be a string of at most 1024 characters")
+diff --git a/terminal/serve/test_spill_identity.py b/terminal/serve/test_spill_identity.py
+new file mode 100644
+index 0000000..a05edbb
+--- /dev/null
++++ b/terminal/serve/test_spill_identity.py
+@@ -0,0 +1,51 @@
++"""Stable spill identity extraction for LiteLLM and Pi session requests."""
++from __future__ import annotations
++
++import sys
++import unittest
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from serve.server import spill_request_identity  # noqa: E402
++
++
++class SpillIdentity(unittest.TestCase):
++    def test_pi_headers_bind_a_session_inside_authenticated_scope(self):
++        request = {"metadata": {"user_api_key_hash": "key-a"}}
++        scope, session = spill_request_identity(request, {
++            "session_id": "pi-session-7", "x-session-affinity": "pi-session-7",
++        })
++        self.assertTrue(scope)
++        self.assertTrue(session)
++        self.assertEqual((scope, session), spill_request_identity(request, {
++            "session_id": "pi-session-7", "x-session-affinity": "pi-session-7",
++        }))
++        self.assertNotEqual(session, spill_request_identity(request, {"x-session-affinity": "pi-session-8"})[1])
++
++    def test_litellm_metadata_headers_are_used_but_request_id_is_not(self):
++        request = {"metadata": {
++            "user_api_key_hash": "key-a",
++            "headers": {"X-Session-Affinity": "pi-session-7"},
++        }}
++        self.assertTrue(spill_request_identity(request)[1])
++        self.assertEqual("", spill_request_identity({
++            "metadata": {"user_api_key_hash": "key-a", "headers": {"x-client-request-id": "call-42"}}
++        })[1])
++
++    def test_session_ids_never_cross_authenticated_principals(self):
++        headers = {"session_id": "pi-session-7"}
++        first = spill_request_identity({"metadata": {"user_api_key_hash": "key-a"}}, headers)
++        second = spill_request_identity({"metadata": {"user_api_key_hash": "key-b"}}, headers)
++        self.assertNotEqual(first[0], second[0])
++        self.assertNotEqual(first[1], second[1])
++
++    def test_no_session_keeps_scope_but_returns_prefix_only_identity(self):
++        scope, session = spill_request_identity({"metadata": {"user_api_key_hash": "key-a"}}, {
++            "x-client-request-id": "call-42",
++        })
++        self.assertTrue(scope)
++        self.assertEqual("", session)
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
 index aa121ff..ea1993b 100644
 --- a/tools/docker/Dockerfile.src
