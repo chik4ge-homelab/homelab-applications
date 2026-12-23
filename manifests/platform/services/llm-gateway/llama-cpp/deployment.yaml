@@ -68,7 +68,7 @@ spec:
                   key: api-key
             - name: STRATA_SET
               value: >-
-                prefill=auto expert-cache=auto vram-reserve-mib=512 ple-io=direct
+                prefill=auto expert-cache=auto vram-reserve-mib=512 ple-io=direct pool-workers=5
                 conversation-cache-mib=4096 conversation-cache-slots=2
                 conversation-spill-persist=on conversation-spill-idle-s=20
                 conversation-spill-mib=16384
