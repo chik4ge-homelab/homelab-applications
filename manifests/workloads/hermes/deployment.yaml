@@ -15,6 +15,7 @@ spec:
     metadata:
       annotations:
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
+        config.chik4ge.me/pi-session-affinity: "v1"
       labels:
         app.kubernetes.io/name: pi-discord-agent
     spec:
@@ -43,6 +44,36 @@ spec:
           cp /config/settings.json /opt/pi/.pi/agent/settings.json
           cp /config/mcp.json /opt/pi/.pi/agent/mcp.json
           cp /config/SYSTEM.md /opt/pi/.pi/agent/SYSTEM.md
+        volumeMounts:
+        - name: hermes-config
+          mountPath: /config
+          readOnly: true
+        - name: hermes-data
+          mountPath: /opt/pi
+          subPath: pi
+      - name: sync-pi-session-affinity
+        image: ghcr.io/chik4ge/pi-discord-agent-control-plane:v1.0.3
+        imagePullPolicy: IfNotPresent
+        command:
+        - node
+        - -e
+        - |
+          const fs = require("node:fs");
+          const template = JSON.parse(fs.readFileSync("/config/models.template.json", "utf8"));
+          const modelsPath = "/opt/pi/.pi/agent/models.json";
+          if (!fs.existsSync(modelsPath)) process.exit(0);
+          const desired = template.providers?.["local-llama"]?.compat?.sendSessionAffinityHeaders;
+          if (typeof desired !== "boolean") throw new Error("Pi session-affinity setting is missing from the template");
+          const models = JSON.parse(fs.readFileSync(modelsPath, "utf8"));
+          const provider = models.providers?.["local-llama"];
+          if (!provider) throw new Error("Pi local-llama provider is missing from models.json");
+          provider.compat ??= {};
+          if (provider.compat.sendSessionAffinityHeaders !== desired) {
+            provider.compat.sendSessionAffinityHeaders = desired;
+            const next = modelsPath + ".tmp";
+            fs.writeFileSync(next, JSON.stringify(models, null, 2) + "\n", { mode: 0o600 });
+            fs.renameSync(next, modelsPath);
+          }
         volumeMounts:
         - name: hermes-config
           mountPath: /config
