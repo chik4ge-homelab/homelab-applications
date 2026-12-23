@@ -33,7 +33,7 @@ data:
           "apiKey": "${LLM_GATEWAY_API_KEY}",
           "compat": {
             "supportsDeveloperRole": false,
-            "supportsReasoningEffort": false,
+            "supportsReasoningEffort": true,
             "supportsUsageInStreaming": false,
             "supportsStrictMode": false,
             "maxTokensField": "max_tokens"
@@ -42,7 +42,7 @@ data:
             {
               "id": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
               "name": "Qwen4 35B A3B IQ3_XXS",
-              "reasoning": false,
+              "reasoning": true,
               "input": ["text", "image"],
               "contextWindow": 262144,
               "maxTokens": 65536,
