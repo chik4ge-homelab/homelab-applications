@@ -2,12 +2,22 @@ name: Build Strata Qwen4 CUDA image
 
 on:
   workflow_dispatch:
+    inputs:
+      force_full_cuda_build:
+        description: Rebuild the CUDA engine even when only Python serving code changed
+        required: false
+        default: false
+        type: boolean
   push:
+    branches:
+      - main
+      - checkpoint-persist-fix
     paths:
       - .github/workflows/build-strata-qwen4.yml
+      - .github/scripts/strata_build_mode.py
+      - .github/scripts/test_strata_build_mode.py
       - manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch
-      - manifests/platform/services/llm-gateway/litellm/scripts/discover_models.py
-      - manifests/platform/services/llm-gateway/litellm/scripts/test_discover_models.py
+      - manifests/platform/services/llm-gateway/llama-cpp/strata/Dockerfile.overlay
 
 permissions:
   contents: read
@@ -19,6 +29,34 @@ jobs:
     steps:
       - name: Check out homelab config
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Test build mode selector
+        run: python3 .github/scripts/test_strata_build_mode.py -v
+
+      - name: Choose overlay or full CUDA build
+        id: mode
+        shell: bash
+        env:
+          FORCE_FULL: ${{ inputs.force_full_cuda_build }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          BASE_REF="$PUSH_BASE"
+          if [[ -z "$BASE_REF" || "$BASE_REF" =~ ^0+$ ]]; then BASE_REF=origin/main; fi
+          git show "$BASE_REF:manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch" > /tmp/base-cache.patch
+          MODE="$(python3 .github/scripts/strata_build_mode.py \
+            /tmp/base-cache.patch \
+            manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch)"
+          if [[ "$FORCE_FULL" == "true" ]]; then MODE=full; fi
+          echo "Selected $MODE build"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          BASE_IMAGE="$(git show origin/main:manifests/platform/services/llm-gateway/llama-cpp/deployment.yaml \
+            | awk '/image: ghcr.io\/chik4ge-homelab\/strata-qwen4:/ {print $2; exit}')"
+          test -n "$BASE_IMAGE"
+          echo "base_image=$BASE_IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Check out pinned Strata source and apply cache patch
         shell: bash
@@ -47,7 +85,25 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and publish pinned Strata image
+      - name: Prepare overlay Dockerfile
+        if: steps.mode.outputs.mode == 'overlay'
+        run: cp manifests/platform/services/llm-gateway/llama-cpp/strata/Dockerfile.overlay .strata-src/Dockerfile.overlay
+
+      - name: Build and publish Python overlay image
+        if: steps.mode.outputs.mode == 'overlay'
+        uses: docker/build-push-action@v6
+        with:
+          context: .strata-src
+          file: .strata-src/Dockerfile.overlay
+          push: true
+          tags: ghcr.io/chik4ge-homelab/strata-qwen4:${{ github.sha }}
+          build-args: |
+            BASE_IMAGE=${{ steps.mode.outputs.base_image }}
+          cache-from: type=gha,scope=strata-qwen4-overlay
+          cache-to: type=gha,mode=max,scope=strata-qwen4-overlay
+
+      - name: Build and publish pinned Strata CUDA image
+        if: steps.mode.outputs.mode == 'full'
         uses: docker/build-push-action@v6
         with:
           context: .strata-src
