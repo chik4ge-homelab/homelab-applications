@@ -72,8 +72,6 @@ spec:
                 conversation-cache-mib=4096 conversation-cache-slots=2
                 conversation-spill-persist=on conversation-spill-idle-s=20
                 conversation-spill-mib=16384
-            - name: STRATA_VERIFY_ASYNC_LAUNCH
-              value: "1"
           ports:
             - name: llama-http
               containerPort: 8000
