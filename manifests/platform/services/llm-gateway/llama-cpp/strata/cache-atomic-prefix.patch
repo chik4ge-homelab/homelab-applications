@@ -977,10 +977,18 @@ index 8a94425..9846c87 100644
              if ck is not None and (not isinstance(ck, str) or len(ck) > 1024):
                  raise ValueError("prompt_cache_key must be a string of at most 1024 characters")
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
-index aa121ff..38b97d2 100644
+index aa121ff..ea1993b 100644
 --- a/tools/docker/Dockerfile.src
 +++ b/tools/docker/Dockerfile.src
-@@ -54,6 +54,7 @@ RUN set -e; \
+@@ -40,6 +40,7 @@ ARG CUDA_ARCHITECTURES="75;80;86;89;120"
+ ARG BUILD_VISION=1
+ ARG BUILD_HY4=1
+ ARG BUILD_INKLING=1
++ARG BUILD_Q4_LITE=0
+ # Ling-3.2-Air (strata-ling32): off until it is released; it is built for the architectures of CUDA_ARCHITECTURES that are 75 or newer (Turing runs the SIMT kernels; the tensor-core paths are sm_80+)
+ ARG BUILD_LING32=0
+ ARG ENGINE_VERSION=
+@@ -54,6 +55,7 @@ RUN set -e; \
      ling=OFF; lingarch=""; if [ "$BUILD_LING32" = "1" ]; then ling=ON; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do if [ "$a" -ge 75 ]; then lingarch="$lingarch;${a}-real"; fi; done; lingarch="${lingarch#;};$last-virtual"; fi; \
      /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
          -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
@@ -988,7 +996,7 @@ index aa121ff..38b97d2 100644
          -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
          "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
      . tools/packaging/engine_targets.sh; targets=$(engine_targets /venv/bin/cmake build); \
-@@ -63,7 +64,8 @@ RUN set -e; \
+@@ -63,7 +65,8 @@ RUN set -e; \
      /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
      if [ "$BUILD_VISION" = "1" ]; then \
        /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
@@ -998,3 +1006,16 @@ index aa121ff..38b97d2 100644
        /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
      fi
  RUN set -e; \
+@@ -117,6 +120,12 @@ RUN set -e; \
+       python3 tools/packaging/package_engine.py --src /stage-ling32 --backend cuda --shape ling32 --entrypoint strata-ling32 --version "$ver" --out /shapes/ling32/engine $ling_archs \
+           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
+     fi; \
++    if [ "$BUILD_Q4_LITE" = "1" ]; then \
++      VARIANT=cuda13 ARCHS="$CUDA_ARCHITECTURES" BUILD=/src/build-q4-lite OUT=/tmp/out-q4-lite PYTHON=/venv/bin/python3 SHAPE=q4_lite \
++        tools/packaging/build_cuda_linux.sh; \
++      mkdir -p /shapes/q4_lite/engine; \
++      cp -a /tmp/out-q4-lite/. /shapes/q4_lite/engine/; \
++    fi; \
+     for d in /engine/*/ /shapes/*/engine/*/; do \
+       [ -d "$d" ] || continue; \
+       python3 tools/packaging/package_engine.py --verify "$d"; \

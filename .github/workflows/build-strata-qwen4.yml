@@ -54,5 +54,6 @@ jobs:
             CUDA_ARCHITECTURES=86
             BUILD_HY4=0
             BUILD_INKLING=0
+            BUILD_Q4_LITE=1
           cache-from: type=gha,scope=strata-qwen4
           cache-to: type=gha,mode=max,scope=strata-qwen4
