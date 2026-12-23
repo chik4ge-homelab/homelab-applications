@@ -59,10 +59,6 @@ spec:
               value: skip
             - name: PRESET
               value: homelab-qwen4-runtime
-            - name: STRATA_DECODE_TIMING
-              value: "1"
-            - name: STRATA_VERIFY_PROFILE
-              value: "1"
             - name: PORT
               value: "8000"
             - name: API_KEY
