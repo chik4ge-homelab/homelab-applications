@@ -1,0 +1,7 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+COPY terminal/serve/server.py /opt/strata/terminal/serve/server.py
+COPY terminal/serve/test_spill_identity.py /opt/strata/terminal/serve/test_spill_identity.py
+RUN find /opt/strata/terminal/serve -type f \
+    \( -name 'server*.pyc' -o -name 'test_spill_identity*.pyc' \) -delete
