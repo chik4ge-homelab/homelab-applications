@@ -897,10 +897,10 @@ index 6aedc6f..b29f1ad 100644
                  const auto sp_entry = sp.tokens > 0 ? spill.find(sp.serial) : std::nullopt;
                  if (sp_entry && sp.tokens > std::max({resume, slot_tokens, parked.tokens}) && spill_id) {
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 8a94425..b923289 100644
+index 8a94425..c81c397 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -928,6 +928,82 @@ def configure_batch_telemetry_env(env: dict, cfg: dict, override: bool | None) -
+@@ -928,6 +928,95 @@ def configure_batch_telemetry_env(env: dict, cfg: dict, override: bool | None) -
          env.pop("STRATA_BATCH_TELEMETRY", None)
  
  
@@ -922,14 +922,15 @@ index 8a94425..b923289 100644
 +        if isinstance(value, str) and value and len(value) <= 4096:
 +            principal = value
 +            break
-+        # LiteLLM's trusted user/team fields are a fallback for installations
-+        # that do not forward the per-key identifier to provider metadata.
-+        parts = []
-+        for name in ("user_api_key_user_id", "user_api_key_team_id", "user_api_key_project_id"):
-+            value = metadata.get(name)
-+            if isinstance(value, str) and value and len(value) <= 1024:
-+                parts.append(name + "=" + value)
-+        if parts:
++        # A user ID is a safe fallback for installations that omit the key
++        # identifier. Team/project IDs alone would merge distinct users.
++        user_id = metadata.get("user_api_key_user_id")
++        if isinstance(user_id, str) and user_id and len(user_id) <= 1024:
++            parts = ["user_api_key_user_id=" + user_id]
++            for name in ("user_api_key_team_id", "user_api_key_project_id"):
++                value = metadata.get(name)
++                if isinstance(value, str) and value and len(value) <= 1024:
++                    parts.append(name + "=" + value)
 +            principal = "\0".join(parts)
 +            break
 +    if not principal and hasattr(request_headers, "items"):
@@ -941,6 +942,18 @@ index 8a94425..b923289 100644
 +            if isinstance(candidate, str) and candidate and len(candidate) <= 4096:
 +                principal = candidate
 +                break
++        if not principal:
++            # Some LiteLLM auth paths omit the key itself from their internal
++            # header set but still provide the authenticated user identity.
++            # Never use a team/project-only value: that would merge users.
++            user_id = headers.get("x-litellm-user_api_key_user_id")
++            if isinstance(user_id, str) and user_id and len(user_id) <= 1024:
++                parts = ["user_api_key_user_id=" + user_id]
++                for name in ("x-litellm-user_api_key_team_id", "x-litellm-user_api_key_project_id"):
++                    value = headers.get(name)
++                    if isinstance(value, str) and value and len(value) <= 1024:
++                        parts.append(name.removeprefix("x-litellm-") + "=" + value)
++                principal = "\0".join(parts)
 +    if not principal:
 +        return "", ""
 +    scope = hashlib.sha256(b"strata-spill-scope-v1\0" + principal.encode("utf-8")).digest()[:8]
@@ -983,7 +996,7 @@ index 8a94425..b923289 100644
  class StrataEngine:
      """The resident engine: `strata --serve` reads `GEN <max_new> <ids>` lines and streams `T <id>` lines, then
      `DONE ...`.  Requests are serialized by the service's FIFO, so one pipe is enough.
-@@ -1812,6 +1888,12 @@ class StrataEngine:
+@@ -1812,6 +1901,12 @@ class StrataEngine:
              if ids:
                  # only these ids are printed; the engine's comma-separated list, renormalised below
                  keys += " allowed=" + ",".join(str(i) for i in ids)
@@ -996,7 +1009,7 @@ index 8a94425..b923289 100644
          return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))
  
      @staticmethod
-@@ -9929,7 +10011,16 @@ def make_handler(svc: Service):
+@@ -9929,7 +10024,16 @@ def make_handler(svc: Service):
                               "timings": timings})
  
          def _openai(self, req):
@@ -1016,10 +1029,10 @@ index 8a94425..b923289 100644
                  raise ValueError("prompt_cache_key must be a string of at most 1024 characters")
 diff --git a/terminal/serve/test_spill_identity.py b/terminal/serve/test_spill_identity.py
 new file mode 100644
-index 0000000..cd72a6b
+index 0000000..67bc4b7
 --- /dev/null
 +++ b/terminal/serve/test_spill_identity.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,100 @@
 +"""Stable spill identity extraction for LiteLLM and Pi session requests."""
 +from __future__ import annotations
 +
@@ -1082,10 +1095,32 @@ index 0000000..cd72a6b
 +        self.assertNotEqual(first[0], second[0])
 +        self.assertNotEqual(first[1], second[1])
 +
++    def test_litellm_authenticated_user_header_is_a_safe_fallback(self):
++        headers = {
++            "x-litellm-user_api_key_user_id": "pi-user-a",
++            "x-litellm-user_api_key_team_id": "team-a",
++            "x-session-affinity": "pi-session-7",
++        }
++        first = spill_request_identity({}, headers)
++        self.assertTrue(first[0])
++        self.assertTrue(first[1])
++        second = spill_request_identity({}, dict(headers, **{
++            "x-litellm-user_api_key_user_id": "pi-user-b",
++        }))
++        self.assertNotEqual(first[0], second[0])
++        self.assertNotEqual(first[1], second[1])
++        self.assertEqual(("", ""), spill_request_identity({}, {
++            "x-litellm-user_api_key_team_id": "team-a",
++            "x-session-affinity": "pi-session-7",
++        }))
++
 +    def test_litellm_metadata_variant_and_missing_principal(self):
 +        self.assertTrue(spill_request_identity({
 +            "litellm_metadata": {"user_api_key_hash": "key-a", "session_id": "pi-session-7"}
 +        })[1])
++        self.assertEqual(("", ""), spill_request_identity({
++            "metadata": {"user_api_key_team_id": "team-a"}
++        }))
 +        self.assertEqual(("", ""), spill_request_identity({}, {"x-session-affinity": "pi-session-7"}))
 +
 +    def test_no_session_keeps_scope_but_returns_prefix_only_identity(self):
