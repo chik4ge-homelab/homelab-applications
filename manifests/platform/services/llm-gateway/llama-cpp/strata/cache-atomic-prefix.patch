@@ -13,7 +13,7 @@ index f482970..ee617c0 100644
      int64_t layer_lo = 0, layer_hi = 0;
      ConversationCheckpoint live;
 diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
-index b6e9b3d..0bcdf83 100644
+index b6e9b3d..933b85c 100644
 --- a/engine/include/strata/core/conversation_spill.hpp
 +++ b/engine/include/strata/core/conversation_spill.hpp
 @@ -71,7 +71,7 @@ inline uint64_t spill_default_budget(uint64_t free_bytes, uint64_t floor_bytes)
@@ -51,7 +51,7 @@ index b6e9b3d..0bcdf83 100644
          bool cvec = false;
  #ifdef STRATA_WITH_LOOP
          uint64_t loop_key = 0;
-@@ -373,20 +385,34 @@ public:
+@@ -373,20 +385,38 @@ public:
  
      /// Writes `image` as an entry (its serial in `*serial_out`).  False (with `error`) when the tier is off, the image is larger
      /// than the whole tier, or the write failed; nothing of this call is then left on the disk.  The file is written outside the
@@ -81,19 +81,23 @@ index b6e9b3d..0bcdf83 100644
 +                    superseded_bytes += entry.bytes;
 +            while (!budget_.reserve_replacing(need, superseded_bytes)) {
 +                // Keep a prefix checkpoint until the replacement has been committed. In particular, do not free
-+                // the only reusable copy just to make room for a write that may fail. Unrelated entries remain
-+                // ordinary LRU victims; if there is no room while keeping the old checkpoint, refuse this write.
++                // the only reusable copy just to make room for a write that may fail. A divergent branch that
++                // shares a checkpoint is protected too; if preserving it leaves no room, refuse the new write.
 +                size_t victim = SIZE_MAX;
 +                for (size_t i = 0; i < entries_.size(); ++i) {
-+                    if (entries_[i].peer ||
-+                        (scope_key != 0 && session_key != 0 && entries_[i].scope_key == scope_key &&
-+                         entries_[i].session_key == session_key && superseded_by(entries_[i], image))) continue;
++                    if (entries_[i].peer) continue;
++                    const bool same_session_prefix = scope_key != 0 && session_key != 0 &&
++                        entries_[i].scope_key == scope_key && entries_[i].session_key == session_key &&
++                        superseded_by(entries_[i], image);
++                    const bool fork_parent = scope_key != 0 && entries_[i].scope_key == scope_key &&
++                        shares_checkpoint(entries_[i], image);
++                    if (same_session_prefix || fork_parent) continue;
 +                    if (victim == SIZE_MAX || entries_[i].used < entries_[victim].used) victim = i;
 +                }
                  if (victim == SIZE_MAX) { error = "no room in the SSD tier"; return false; }
                  drop_locked(victim);
              }
-@@ -402,9 +428,11 @@ public:
+@@ -402,9 +432,11 @@ public:
          Entry e;
          if (ok) {
  #ifdef STRATA_WITH_LOOP
@@ -107,7 +111,7 @@ index b6e9b3d..0bcdf83 100644
  #endif
              e.live = stub(image.live);
              for (const auto& c : image.checkpoints) e.checkpoints.push_back(stub(c));
-@@ -419,10 +447,19 @@ public:
+@@ -419,10 +451,19 @@ public:
              return false;
          }
          if (!ok) return false;
@@ -128,7 +132,7 @@ index b6e9b3d..0bcdf83 100644
          entries_.push_back(std::move(e));
          while (budget_.over() && entries_.size() > 1) {   // (a file larger than its estimate)
              const size_t victim = lru_locked();
-@@ -438,15 +475,17 @@ public:
+@@ -438,15 +479,17 @@ public:
      template <class Token>
  #ifdef STRATA_WITH_LOOP
      ConversationCache::Match best(const std::vector<Token>& prompt, const std::vector<ConversationImageKey>& images,
@@ -148,7 +152,7 @@ index b6e9b3d..0bcdf83 100644
                                                   );
          if (m.tokens == 0 && !peers_.empty() && peers_stale_locked()) {
              refresh_peers_locked();   // (a replica may have parked a conversation since the last look)
-@@ -454,6 +493,7 @@ public:
+@@ -454,6 +497,7 @@ public:
  #ifdef STRATA_WITH_LOOP
                              , loop_key
  #endif
@@ -156,7 +160,7 @@ index b6e9b3d..0bcdf83 100644
                              );
          }
          return m;
-@@ -465,6 +505,7 @@ public:
+@@ -465,6 +509,7 @@ public:
      /// failed): the file is intact and reads back once RAM allows.
      bool take_serial(uint64_t serial, const SessionFileIdentity& id, const SessionReadLimits& limits, SavedConversation& out,
                       std::string& error, bool* ram_short = nullptr) {
@@ -164,7 +168,7 @@ index b6e9b3d..0bcdf83 100644
          if (ram_short) *ram_short = false;
          std::filesystem::path f;
          bool peer = false, keep = false;
-@@ -521,44 +562,59 @@ public:
+@@ -521,44 +566,59 @@ public:
          return take_serial(serial, id, limits, out, error);
      }
  
@@ -232,7 +236,7 @@ index b6e9b3d..0bcdf83 100644
          std::lock_guard<std::mutex> lk(mu_);
          if (!ns_.persistent()) while (!entries_.empty()) drop_locked(entries_.size() - 1);   // (a stable folder keeps its entries)
          entries_.clear();
-@@ -619,14 +675,15 @@ private:
+@@ -619,14 +679,15 @@ private:
      template <class Token>
  #ifdef STRATA_WITH_LOOP
      ConversationCache::Match best_locked(const std::vector<Token>& prompt, const std::vector<ConversationImageKey>& images,
@@ -250,7 +254,7 @@ index b6e9b3d..0bcdf83 100644
  #ifdef STRATA_WITH_LOOP
              if (e.cvec != cvec || e.loop_key != loop_key) continue;
  #else
-@@ -660,13 +717,8 @@ private:
+@@ -660,13 +721,8 @@ private:
                                const std::vector<ConversationCheckpoint>& checks) {
          const size_t n = e.live.ids.size();
  #ifdef STRATA_WITH_LOOP
@@ -264,7 +268,31 @@ index b6e9b3d..0bcdf83 100644
          if (n == 0 || e.cvec != cvec || n > ids.size() ||
  #endif
              !std::equal(e.live.ids.begin(), e.live.ids.end(), ids.begin())) return false;
-@@ -696,18 +748,15 @@ private:
+@@ -686,6 +742,23 @@ private:
+         return superseded_by(e, image.live.ids, image.live.imgs, image.cvec, image.checkpoints);
+ #endif
+     }
++    static bool shares_checkpoint(const Entry& e, const SavedConversation& image) {
++        if (e.cvec != image.cvec) return false;
++#ifdef STRATA_WITH_LOOP
++        if (e.loop_key != image.loop_key) return false;
++#endif
++        auto same = [](const ConversationCheckpoint& a, const ConversationCheckpoint& b) {
++            return a.ids == b.ids && a.imgs == b.imgs;
++        };
++        auto matches_image = [&](const ConversationCheckpoint& c) {
++            if (same(c, image.live)) return true;
++            for (const auto& candidate : image.checkpoints) if (same(c, candidate)) return true;
++            return false;
++        };
++        if (matches_image(e.live)) return true;
++        for (const auto& c : e.checkpoints) if (matches_image(c)) return true;
++        return false;
++    }
+     // The index file beside a persistent entry (`conv-N.meta`): what matching needs, so a restart adopts the entry without reading
+     // its session file.  Written after the session file is complete, by a temporary name and a rename.
+     template <class T> static void put_pod(std::string& b, const T& v) { b.append((const char*) &v, sizeof v); }
+@@ -696,18 +769,15 @@ private:
          for (const auto& k : c.imgs) { put_pod(b, k.start); put_pod(b, k.hash); }
      }
      static bool meta_write(const std::filesystem::path& f, const Entry& e, const SessionFileIdentity& id) {
@@ -288,7 +316,7 @@ index b6e9b3d..0bcdf83 100644
  #endif
          put_ckpt(b, e.live);
          put_pod(b, (uint64_t) e.checkpoints.size());
-@@ -772,17 +821,22 @@ private:
+@@ -772,17 +842,22 @@ private:
                  } else good = false;
                  Rd r{b};
  #ifdef STRATA_WITH_LOOP
@@ -314,7 +342,7 @@ index b6e9b3d..0bcdf83 100644
  #endif
                      f.e.bytes = r.pod<uint64_t>();
                      good = !r.bad && model == id.model && config == id.config && fs::file_size(sess, e2) == f.e.bytes && !e2 &&
-@@ -806,6 +860,38 @@ private:
+@@ -806,6 +881,38 @@ private:
              }
          }
          std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t != b.t ? a.t < b.t : a.e.serial < b.e.serial; });
@@ -353,7 +381,7 @@ index b6e9b3d..0bcdf83 100644
          for (auto& f : found) {
              f.e.serial = prefix | f.e.serial;
              if (peer && index_locked(f.e.serial) != SIZE_MAX) continue;   // (listed by an earlier look)
-@@ -842,6 +928,7 @@ private:
+@@ -842,6 +949,7 @@ private:
          return s;
      }
      mutable std::mutex mu_;
@@ -362,7 +390,7 @@ index b6e9b3d..0bcdf83 100644
      /// another replica's SSD tier folder (read-only) and where it lives
      struct Peer { std::filesystem::path path; std::unique_ptr<SpillNamespace> ns; };
 diff --git a/engine/src/core/conversation_spill_test.cpp b/engine/src/core/conversation_spill_test.cpp
-index f60793c..592bbfa 100644
+index f60793c..273e342 100644
 --- a/engine/src/core/conversation_spill_test.cpp
 +++ b/engine/src/core/conversation_spill_test.cpp
 @@ -68,6 +68,7 @@ int main() {
@@ -542,7 +570,7 @@ index f60793c..592bbfa 100644
          auto agent = [](std::vector<int32_t> ids, std::vector<std::vector<int32_t>> ckpts) {
              SavedConversation s;
              s.live.ids = std::move(ids);
-@@ -264,26 +318,73 @@ int main() {
+@@ -264,25 +318,92 @@ int main() {
          const fs::path d = fs::temp_directory_path() / ("strata-spill-agent-" + std::to_string(std::random_device{}()));
          const SessionFileIdentity id{31, 41};
          std::string er;
@@ -596,7 +624,27 @@ index f60793c..592bbfa 100644
 +        after_restart.close();
          std::error_code ec2;
          fs::remove_all(d, ec2);
-     }
++        {   // capacity pressure refuses a branch update rather than evicting the shared parent checkpoint
++            const fs::path tight = fs::temp_directory_path() / ("strata-spill-fork-cap-" + std::to_string(std::random_device{}()));
++            ConversationSpill bounded;
++            std::string berr;
++            const SessionFileIdentity bid{31, 41};
++            check(bounded.open(tight, uint64_t(6) << 20, berr, nullptr, &bid, nullptr), "agent cap: the tier opens");
++            check(bounded.put(agent(older, {root, mid}), bid, berr, nullptr, 31, 41) &&
++                  bounded.put(agent(next, {root, mid}), bid, berr, nullptr, 31, 42) && bounded.size() == 2,
++                  "agent cap: parent and fork fit");
++            SavedConversation large = agent(appended, {root, mid});
++            large.live.gdn.assign(size_t(9) << 19, 7);   // 4.5 MiB: fits alone, not beside the parent
++            const bool large_ok = bounded.put(std::move(large), bid, berr, nullptr, 31, 42);
++            const auto parent_match = bounded.best(resumed_old, {}, true, 31);
++            const auto fork_match = bounded.best(resumed_appended, {}, true, 31);
++            check(!large_ok && bounded.size() == 2 &&
++                  parent_match.tokens == (int64_t) older.size() && fork_match.tokens == (int64_t) next.size(),
++                  "agent cap: a refused branch write leaves both parent and prior fork checkpoint intact");
++            bounded.close();
++            fs::remove_all(tight, ec2);
++        }
++    }
 +    {   // no session ID: prefix reuse stays within its authenticated scope, but a write never replaces a parent
 +        auto make = [](std::vector<int32_t> ids) {
 +            SavedConversation s;
@@ -625,10 +673,9 @@ index f60793c..592bbfa 100644
 +        restored.close();
 +        std::error_code ec;
 +        fs::remove_all(d, ec);
-+    }
+     }
      // the entries: written as session files, the oldest go first, matched like the RAM cache, read back exactly
      {
-         auto img = [](std::vector<int32_t> ids, uint8_t fill, std::vector<int32_t> ckpt = {}) {
 diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
 index 6aedc6f..b29f1ad 100644
 --- a/engine/src/program/generate.cpp
