@@ -102,7 +102,7 @@ spec:
           readinessProbe:
             exec:
               command:
-                - python3
+                - /opt/strata/terminal/python/bin/python3
                 - -c
                 - 'import os, urllib.request; r=urllib.request.Request("http://127.0.0.1:8000/health", headers={"Authorization": "Bearer "+os.environ["API_KEY"]}); urllib.request.urlopen(r, timeout=5).read()'
             periodSeconds: 10
