@@ -125,6 +125,13 @@
       "from": "other",
       "to": "en",
       "reason": "Space-prefixed English piece in the reported Japanese progress leak."
+    },
+    {
+      "id": 51501,
+      "piece": "-progress",
+      "from": "other",
+      "to": "en",
+      "reason": "Hyphen-prefixed English piece in a Japanese agent progress report escaped the lowercase matcher."
     }
   ],
   "preserve": [
