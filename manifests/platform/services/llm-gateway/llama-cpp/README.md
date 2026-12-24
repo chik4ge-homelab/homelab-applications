@@ -21,6 +21,18 @@ LiteLLM and Pi use the upstream ID `qwen4-35b-a3b-gsq-rco-iq3_xxs` directly;
 the Nano model name and the short Qwen alias are removed. The existing Mistral and
 Nano PVC resources remain declared and untouched for rollback/data retention.
 
+The IQ3_XXS runtime layers the single-tensor Q8_0 language-steered output head
+from `saki-suzuka/Qwen4-35B-A3B-langfix` at revision
+`df716cbc5615af6ff42fa238e970d24a20900ccf` using Strata's
+`native-head-gguf` option. It replaces only `output.weight`; the two required
+ISTA-DASLab base shards and their quantization stay unchanged. The pinned file
+is `heads/gsq-rco-iq3_xxs/head-langfix.gguf`, 540358464 bytes, SHA-256
+`f6560acf3b366985ee8cbec21fc8a218c42b9f97428b8eb7c94a1aeb47862bd4`.
+Recreate it by downloading that path from the pinned revision and checking the
+SHA-256 before copying it into the model directory. The loaded native head is
+also part of Strata's model-input fingerprint, so checkpoints made with the
+previous head are not treated as checkpoints for this configuration.
+
 OpenAI Chat Completions does not provide a stable conversation ID here. The
 spill store therefore groups a growing conversation by exact token-prefix
 identity and keeps checkpoints with divergent tails separate. A fork made from
