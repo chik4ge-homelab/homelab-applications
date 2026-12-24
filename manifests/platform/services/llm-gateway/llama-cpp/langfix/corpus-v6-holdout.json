@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "purpose": "Fixed, independent prompts for a future v5-v6 candidate A/B. No model outputs are recorded here.",
+  "settings": {
+    "temperature": 0,
+    "top_p": 1,
+    "reasoning_effort": "none",
+    "max_tokens": 384,
+    "seed": 20261224
+  },
+  "cases": [
+    {
+      "id": "ja-numbered-natural",
+      "category": "general Japanese",
+      "prompt": "自治会の防災訓練で、地震直後に確認する項目を番号付きで6つ説明してください。自然な日本語で、短く具体的に書いてください。"
+    },
+    {
+      "id": "ja-agent-status",
+      "category": "agent-style Japanese status",
+      "prompt": "作業状況を日本語で2文にまとめてください。依頼された変更を適用し、差分を確認しました。関連するユニットテストは成功し、これからコミット前の最終確認を行います。"
+    },
+    {
+      "id": "ja-code-explanation",
+      "category": "Japanese explanation plus code",
+      "prompt": "Pythonでリスト内の重複を順序を保って除去する関数を書き、日本語で計算量を一文で説明してください。コードの識別子と標準ライブラリ名は正確にしてください。"
+    },
+    {
+      "id": "english-control",
+      "category": "requested English and technical identifiers",
+      "prompt": "Answer in English: explain what a Git branch is in two sentences, then show one valid command that creates a branch named review-fix."
+    },
+    {
+      "id": "chinese-control",
+      "category": "requested Chinese",
+      "prompt": "请用简体中文写三条地震发生后应立即采取的安全措施。"
+    },
+    {
+      "id": "ja-json-tool-control",
+      "category": "Japanese with exact JSON and tool terms",
+      "prompt": "次の情報をJSONオブジェクトだけで返してください。キーは status と command。status は done、command は git clone https://example.invalid/repo.git としてください。英字、記号、JSONの構文を変更しないでください。"
+    },
+    {
+      "id": "ja-longform-performance",
+      "category": "long Japanese output and performance",
+      "max_tokens": 1024,
+      "prompt": "地域防災訓練で配布する「地震後、自治会が最初の24時間に行うこと」を作成してください。飲料水と薬の確保、住民の安否確認と情報共有、停電対応、避難経路の確認、子ども・高齢者・障害のある人への支援を見出し付きで具体的に説明してください。実行順が分かり、誤解を招かない自然な日本語にしてください。"
+    },
+    {
+      "id": "ja-agent-tool-call",
+      "category": "Japanese agent tool call",
+      "messages": [
+        {
+          "role": "system",
+          "content": "あなたはコード作業を補助するエージェントです。ユーザーが現在の作業ツリーを確認するよう求めたら、用意された読み取り専用ツールを呼び出してください。ツール名や引数は変更しないでください。"
+        },
+        {
+          "role": "user",
+          "content": "現在のGit作業ツリーの状態を確認してください。"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_git_status",
+            "description": "現在のGit作業ツリーの状態を読み取ります。",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": "auto"
+    }
+  ],
+  "notes": [
+    "These prompts are separate from the corpus row-count construction and do not repeat its token pieces as a classification list.",
+    "The screenshot-specific repository details are omitted.",
+    "A/B has not been run because there is no safe spare GPU capacity in the active Pod."
+  ]
+}

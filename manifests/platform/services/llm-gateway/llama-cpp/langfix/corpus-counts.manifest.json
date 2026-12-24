@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "tokenizer": {
+    "pre": "qwen4",
+    "vocab_size": 248320,
+    "files": {
+      "vocab.json": "4ba64f0332abcfb0b600b7df1537d1e836e68009d5fb7cdb77339738dc6365c4",
+      "merges.txt": "4ba698529766c7a2f5052083ea10cdf2485577f5237a332ee291054eb11e3332",
+      "token_type.json": "4b6efcb1612066847b5ad7522d44908d311484f022bd521f470daa621c29db36"
+    }
+  },
+  "count_arrays": {
+    "file": "corpus-counts.npz",
+    "sha256": "14dc5b3c5398b995e18f2d8dca0c8a2bd1554823c6689493378015aa438f3e15",
+    "shape": [
+      4,
+      3,
+      248320
+    ],
+    "dtype": "uint32"
+  },
+  "corpora": [
+    {
+      "name": "wikimedia/wikipedia",
+      "revision": "b04c8d1ceb2f5cd4588862100d08de323dccfbaa",
+      "dump": "20231101",
+      "license_note": "Dataset card: original Wikipedia text is GFDL and CC BY-SA 3.0; some page text may carry additional licenses. This script stores only counts and page/text hashes.",
+      "sampling": {
+        "method": "seeded non-overlapping random row windows; stop at per-language token target",
+        "seed": 20261224,
+        "window_size": 100,
+        "max_tokens_per_page": 1024,
+        "request_delay_seconds": 0.25
+      },
+      "source_count_arrays_sha256": "fa1c6b8cda09269da3020d6f8afaa26f5b794b365689e9c355aa7dcaf36c578d",
+      "languages": {
+        "ja": {
+          "tokens": 3000000,
+          "documents": 4750,
+          "page_manifest_sha256": "f4c6fd23800a32586312ffeced875c6f35cc492857f4577335eef7817cba906f",
+          "sampled_windows": 48
+        },
+        "zh": {
+          "tokens": 3000000,
+          "documents": 9471,
+          "page_manifest_sha256": "8a11b1fc86277ca42378f2a832f073d9348255a5ebbe5477762328c16e2e3bb4",
+          "sampled_windows": 100
+        },
+        "en": {
+          "tokens": 1000000,
+          "documents": 2103,
+          "page_manifest_sha256": "0143ecf026212e7bdbff71c96debcf598e83f3758ca68945d649706e37847d4a",
+          "sampled_windows": 22
+        }
+      }
+    },
+    {
+      "name": "OpenAssistant/oasst1",
+      "revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b",
+      "source_file": "oasst_ready.messages.jsonl.gz",
+      "source_file_sha256": "286a6e9a5a413b3272ae9c0b5a20d327983dea1c24342ae28cb244a6da65185c",
+      "license": "Apache-2.0 (pinned dataset repository LICENSE and dataset card)",
+      "filter": "ready.messages; lang mapped to ja/zh/en; exclude deleted, synthetic, or review_result=false",
+      "total_messages": 88838,
+      "accepted_messages": 43323,
+      "source_count_arrays_sha256": "3ee24183f1aff525bb65ac86ae216a068b2737056611b703eb21faf5e7536f87",
+      "languages": {
+        "ja": {
+          "tokens": 15837,
+          "documents": 376,
+          "message_manifest_sha256": "36fc2052c6cc684aad1c6276c0e1b0991bc39a9bfa63ebcc6fcf5b53411b7863"
+        },
+        "zh": {
+          "tokens": 296851,
+          "documents": 3196,
+          "message_manifest_sha256": "91f6b99f495856df64030a5e81e086af1eb0b527d3d6e1bb7df3bf0151e04816"
+        },
+        "en": {
+          "tokens": 4750386,
+          "documents": 39751,
+          "message_manifest_sha256": "3aefe70897e5494abd90304760a1dfc8140d4b5cfe7ccc0a4bc33f93c76d31fa"
+        }
+      }
+    }
+  ],
+  "privacy_note": "Only token occurrence/document counts, source revisions/checksums, and aggregate manifest hashes are stored; no corpus text or per-document IDs are emitted."
+}

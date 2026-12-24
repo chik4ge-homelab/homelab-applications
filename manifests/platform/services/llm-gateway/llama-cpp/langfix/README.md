@@ -100,3 +100,113 @@ The code sample produced a plausible function but validates quantities after
 combining same-code rows, so an invalid row could be offset by another row; it
 does not fully pass the per-input validation requirement. Short tests do not
 establish 256K-by-2 memory capacity.
+
+## Corpus v6 candidate (not deployed)
+
+The v6 candidate starts again from the pinned public Q8_0 head above; it does
+not layer edits onto v5. It adds 973 conservative JA-to-ZH rows selected from
+Qwen4-tokenizer counts. Candidate pieces must already be labeled `ja`, decode
+to at least two Han characters, contain no ASCII letters or digits, and pass
+both smoothed occurrence and document-rate thresholds in an equal-token-size
+Japanese/Chinese Wikipedia sample. The selected row gets a continuous strength
+in `[0.45, 1.0]` from those evidence scores. Five English overrides remain the
+separate explicit regression list; the corpus classifier never selects an
+English row. All uncertain or unseen rows remain unchanged.
+
+The pinned corpus is a 2023-11-01 Wikimedia Wikipedia snapshot: 3,000,000 JA,
+3,000,000 ZH, and 1,000,000 EN tokenizer tokens from seeded, non-overlapping
+100-row windows (page cap 1,024 tokens). OpenAssistant OASST1 is also counted
+at its pinned Apache-2.0 revision (15,837 JA, 296,851 ZH, 4,750,386 EN tokens)
+as a conversational-domain check. Its Japanese sample is too small: none of
+the 973 selected rows has the minimum 8 JA and 8 ZH message-document support,
+so selection is Wikipedia-driven. This is a limitation, not independent
+confirmation that the candidate is correct for agent dialogue. The scripts
+store token occurrence/document counts and source metadata only; they do not
+store page or message text.
+
+`corpus-counts.manifest.json` pins both dataset revisions, sample sizes,
+source file and counter hashes, tokenizer-file hashes, and sample metadata.
+The OASST1 input is `oasst_ready.messages.jsonl.gz` with SHA-256
+`286a6e9a5a413b3272ae9c0b5a20d327983dea1c24342ae28cb244a6da65185c`.
+`collect_wikipedia_counts.py`, `collect_oasst_counts.py`, and
+`merge_corpus_counts.py` reproduce the counters from the pinned public source
+revisions and the exact Qwen4 tokenizer. The collectors operate on source text
+in memory and emit only token counts and aggregate hashes. The merged count
+array has SHA-256
+`14dc5b3c5398b995e18f2d8dca0c8a2bd1554823c6689493378015aa438f3e15`.
+`corpus-candidates.json`
+records the thresholds, row IDs, evidence, strengths, and source checksums.
+The generated candidate head was 540,358,528 bytes with SHA-256
+`bf29f21f4ac8e7c3c578aec6504134195b68908a762921b971dddfa29ffa449c`; it changed
+992 rows (the existing 19 explicit overrides plus 973 corpus candidates) and
+left 247,328 `output.weight` rows byte-identical. The 540 MB GGUF is not kept in
+Git. This branch is a reproducibility/build candidate only: there is no
+candidate inference A/B, quality result, or speed measurement yet. Do not
+deploy it on the strength of corpus counts alone.
+
+Regenerate the corpus candidates first, then regenerate the head from the
+same pinned base. `corpus-candidates.json` must match the manifest checksums;
+the head generator refuses mismatched counts or tokenizer labels.
+
+```sh
+python collect_wikipedia_counts.py \
+  --tokenizer-dir /path/to/pinned-qwen4-tokenizer \
+  --tokenizer-impl /path/to/Strata/terminal/tools/strata_tokenizer.py \
+  --output-dir /tmp/wiki-counts
+
+python collect_oasst_counts.py \
+  --input /path/to/oasst_ready.messages.jsonl.gz \
+  --tokenizer-dir /path/to/pinned-qwen4-tokenizer \
+  --tokenizer-impl /path/to/Strata/terminal/tools/strata_tokenizer.py \
+  --output-dir /tmp/oasst-counts
+
+python merge_corpus_counts.py \
+  --wiki-dir /tmp/wiki-counts \
+  --oasst-dir /tmp/oasst-counts \
+  --out-dir /tmp/merged-counts
+
+PYTHONPATH=/path/to/Strata/engine/third_party/strata-gguf-py \
+  python classify_corpus_tokens.py \
+  --counts /tmp/merged-counts/corpus-counts.npz \
+  --counts-manifest /tmp/merged-counts/corpus-counts.manifest.json \
+  --tokenlang assets/tokenlang.npy \
+  --fixtures fixtures.json \
+  --tokenizer-dir /path/to/pinned-qwen4-tokenizer \
+  --tokenizer-impl /path/to/Strata/terminal/tools/strata_tokenizer.py \
+  --out corpus-candidates.json
+
+PYTHONPATH=/path/to/Strata/engine/third_party/strata-gguf-py \
+  python regenerate_head.py \
+  --base-head /path/to/head-langfix.gguf \
+  --u3 assets/U3.npy \
+  --tokenlang assets/tokenlang.npy \
+  --corpus-overrides corpus-candidates.json \
+  --corpus-counts /tmp/merged-counts/corpus-counts.npz \
+  --out /path/to/head-langfix-v6-corpus.gguf
+```
+
+## Top-nσ engine candidate (not deployed)
+
+The paired Strata source patch and tests are under `../strata/`. They add an
+opt-in `top_n_sigma` sampler parameter with a default of zero. It computes a
+full-row threshold over adjusted logits and applies `logit >= max(logits) -
+n*sigma` before top-k/top-p/min-p and temperature. The ACL paper's formula and
+temperature-invariance proof use population standard deviation; its published
+PyTorch reference calls `torch.std()` without an override, whose default uses
+sample correction. This implementation follows that reference code (N−1);
+for Qwen4's full vocabulary the numerical difference from population sigma is
+tiny. The CPU fixture makes the correction choice explicit.
+
+On speculative verification the target distribution `p` is filtered. The
+DFlash2 draft distribution `q` is left as generated by its CJK-subset sampler;
+the existing verifier still evaluates acceptance and residual sampling against
+the stored `q` probabilities and filtered target `p`. The patch intentionally
+does not filter draft `q`, since doing so without rebuilding its stored
+probabilities would make rejection sampling incorrect. `sample_tokens_slots`
+declines this optional sampler and falls back to the existing row-wise path.
+
+CPU hand-calculation, API forwarding/validation, clean patch application and
+existing conversation-spill tests pass. A CUDA CI build is the next required
+source check. This branch has not run a GPU sampler parity test, top-nσ
+latency test, v5/v6 quality A/B, or LiteLLM request. The live v5 and its
+settings remain unchanged.

@@ -12,12 +12,15 @@ on:
     branches:
       - main
       - checkpoint-persist-fix
+      - qwen4-topnsigma-language-lab
     paths:
       - .github/workflows/build-strata-qwen4.yml
       - .github/scripts/strata_build_mode.py
       - .github/scripts/test_strata_build_mode.py
       - manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch
+      - manifests/platform/services/llm-gateway/llama-cpp/strata/top-n-sigma.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata/Dockerfile.overlay
+      - manifests/platform/services/llm-gateway/llama-cpp/langfix/**
 
 permissions:
   contents: read
@@ -50,28 +53,56 @@ jobs:
           MODE="$(python3 .github/scripts/strata_build_mode.py \
             /tmp/base-cache.patch \
             manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch)"
+          SOURCE_COMMIT=dcdffb052c29d7268b7ada8e3e761ba32f438170
+          CUDA_ARCHITECTURES=86
+          if [[ "$GITHUB_REF_NAME" == "qwen4-topnsigma-language-lab" ]]; then
+            MODE=full
+            SOURCE_COMMIT=b931c30634583e5db46bb8ef95433b13d588c249
+            CUDA_ARCHITECTURES="75;80;86;89;90;120"
+          fi
           if [[ "$FORCE_FULL" == "true" ]]; then MODE=full; fi
           echo "Selected $MODE build"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "cuda_architectures=$CUDA_ARCHITECTURES" >> "$GITHUB_OUTPUT"
           BASE_IMAGE="$(git show origin/main:manifests/platform/services/llm-gateway/llama-cpp/deployment.yaml \
             | awk '/image: ghcr.io\/chik4ge-homelab\/strata-qwen4:/ {print $2; exit}')"
           test -n "$BASE_IMAGE"
           echo "base_image=$BASE_IMAGE" >> "$GITHUB_OUTPUT"
 
-      - name: Check out pinned Strata source and apply cache patch
+      - name: Check out pinned Strata source and apply comparison patch
         shell: bash
         run: |
           set -euo pipefail
           STRATA_DIR="$GITHUB_WORKSPACE/.strata-src"
           git clone --filter=blob:none https://github.com/Niko1221/Strata.git "$STRATA_DIR"
-          git -C "$STRATA_DIR" checkout dcdffb052c29d7268b7ada8e3e761ba32f438170
-          git -C "$STRATA_DIR" apply "$GITHUB_WORKSPACE/manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch"
-          g++ -std=c++20 -O1 -I"$STRATA_DIR/engine/include" \
-            "$STRATA_DIR/engine/src/core/conversation_spill_test.cpp" \
-            "$STRATA_DIR/engine/src/core/conversation_file.cpp" -pthread \
-            -o /tmp/conversation_spill_test
-          /tmp/conversation_spill_test
-          python3 "$STRATA_DIR/terminal/serve/test_spill_identity.py"
+          if [[ "$GITHUB_REF_NAME" == "qwen4-topnsigma-language-lab" ]]; then
+            git -C "$STRATA_DIR" checkout b931c30634583e5db46bb8ef95433b13d588c249
+            git -C "$STRATA_DIR" apply --unidiff-zero \
+              "$GITHUB_WORKSPACE/manifests/platform/services/llm-gateway/llama-cpp/strata/top-n-sigma.patch"
+            g++ -std=c++20 -O1 -I"$STRATA_DIR/engine/include" \
+              "$STRATA_DIR/engine/src/kernels/top_n_sigma_test.cpp" \
+              -o /tmp/top_n_sigma_test
+            /tmp/top_n_sigma_test
+            g++ -std=c++20 -O1 -I"$STRATA_DIR/engine/include" \
+              "$STRATA_DIR/engine/src/core/conversation_spill_test.cpp" \
+              "$STRATA_DIR/engine/src/core/conversation_file.cpp" -pthread \
+              -o /tmp/conversation_spill_test
+            /tmp/conversation_spill_test
+            python3 -m venv /tmp/strata-test-venv
+            /tmp/strata-test-venv/bin/pip install --disable-pip-version-check -r "$STRATA_DIR/terminal/requirements.txt"
+            PYTHONPATH="$STRATA_DIR/terminal" /tmp/strata-test-venv/bin/python \
+              -m unittest serve.test_top_n_sigma_api -v
+          else
+            git -C "$STRATA_DIR" checkout dcdffb052c29d7268b7ada8e3e761ba32f438170
+            git -C "$STRATA_DIR" apply "$GITHUB_WORKSPACE/manifests/platform/services/llm-gateway/llama-cpp/strata/cache-atomic-prefix.patch"
+            g++ -std=c++20 -O1 -I"$STRATA_DIR/engine/include" \
+              "$STRATA_DIR/engine/src/core/conversation_spill_test.cpp" \
+              "$STRATA_DIR/engine/src/core/conversation_file.cpp" -pthread \
+              -o /tmp/conversation_spill_test
+            /tmp/conversation_spill_test
+            python3 "$STRATA_DIR/terminal/serve/test_spill_identity.py"
+          fi
           PYTHONPATH="$GITHUB_WORKSPACE/manifests/platform/services/llm-gateway/litellm/scripts" \
             python3 -m unittest test_discover_models -v
 
@@ -111,8 +142,8 @@ jobs:
           push: true
           tags: ghcr.io/chik4ge-homelab/strata-qwen4:${{ github.sha }}
           build-args: |
-            STRATA_COMMIT=dcdffb052c29d7268b7ada8e3e761ba32f438170
-            CUDA_ARCHITECTURES=86
+            STRATA_COMMIT=${{ steps.mode.outputs.source_commit }}
+            CUDA_ARCHITECTURES=${{ steps.mode.outputs.cuda_architectures }}
             BUILD_HY4=0
             BUILD_INKLING=0
             BUILD_Q4_LITE=1

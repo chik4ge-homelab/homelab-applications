@@ -29,6 +29,10 @@ def main() -> int:
     ap.add_argument("--base-head", required=True, type=Path)
     ap.add_argument("--u3", required=True, type=Path)
     ap.add_argument("--tokenlang", required=True, type=Path)
+    ap.add_argument("--corpus-overrides", type=Path,
+                    help="JSON output of classify_corpus_tokens.py; rows are appended to the explicit regression overrides")
+    ap.add_argument("--corpus-counts", type=Path,
+                    help="the pinned NPZ used to create --corpus-overrides")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument(
         "--gguf-lib",
@@ -68,7 +72,21 @@ def main() -> int:
     if tokenlang.shape != (248320,):
         raise SystemExit(f"unexpected tokenlang shape: {tokenlang.shape}")
 
-    overrides = fixture["overrides"]
+    overrides = list(fixture["overrides"])
+    patch_metadata = "qwen4-cjk-and-context-v4"
+    if bool(a.corpus_overrides) != bool(a.corpus_counts):
+        raise SystemExit("--corpus-overrides and --corpus-counts must be supplied together")
+    if a.corpus_overrides:
+        classifier = json.loads(a.corpus_overrides.read_text(encoding="utf-8"))
+        if sha256(a.corpus_counts) != classifier["source"]["counts_sha256"]:
+            raise SystemExit("corpus count checksum does not match classifier output")
+        if classifier["source"]["tokenlang_sha256"] != sha256(a.tokenlang):
+            raise SystemExit("classifier tokenlang checksum does not match selected tokenlang input")
+        auto = classifier.get("overrides")
+        if not isinstance(auto, list):
+            raise SystemExit("classifier output does not contain an overrides list")
+        overrides.extend(auto)
+        patch_metadata = "qwen4-cjk-corpus-v6"
     ids = [int(item["id"]) for item in overrides]
     if len(ids) != len(set(ids)):
         raise SystemExit("duplicate override token IDs")
@@ -79,6 +97,9 @@ def main() -> int:
             raise SystemExit(f"token {tok_id} ({item['piece']!r}) label is {got!r}, expected {item['from']!r}")
         if item["to"] not in ("zh", "en"):
             raise SystemExit(f"unsupported target class for token {tok_id}: {item['to']!r}")
+        strength = float(item.get("strength", 1.0))
+        if not np.isfinite(strength) or not 0.0 <= strength <= 1.0:
+            raise SystemExit(f"invalid correction strength for token {tok_id}: {strength!r}")
 
     for item in fixture["preserve"]:
         if int(item["id"]) in set(ids):
@@ -98,9 +119,9 @@ def main() -> int:
         tok_id = int(item["id"])
         old = dequantize(raw[tok_id : tok_id + 1], GGMLQuantizationType.Q8_0)[0]
         if item["to"] == "zh":
-            delta = -45.0 * (u3[:, 0] + u3[:, 2])
+            delta = -45.0 * float(item.get("strength", 1.0)) * (u3[:, 0] + u3[:, 2])
         else:
-            delta = -12.0 * u3[:, 0]
+            delta = -12.0 * float(item.get("strength", 1.0)) * u3[:, 0]
         patched = quantize((old + delta).reshape(1, -1), GGMLQuantizationType.Q8_0)[0]
         raw[tok_id] = patched
 
@@ -115,7 +136,7 @@ def main() -> int:
             writer.add_key_value(key, value, GGUFValueType.ARRAY, field.types[-1])
         else:
             writer.add_key_value(key, value, field.types[0])
-    writer.add_string("strata.langfix.patch", "qwen4-cjk-and-context-v4")
+    writer.add_string("strata.langfix.patch", patch_metadata)
     writer.add_tensor(
         "output.weight",
         raw,
@@ -162,8 +183,8 @@ def main() -> int:
     print(f"sha256={sha256(a.out)}")
     print(f"bytes={a.out.stat().st_size}")
     print(f"patched_rows={len(changed)}; untouched_rows={248320 - len(changed)}")
-    print("patched=" + ", ".join(f"{i}:{fixture['overrides'][n]['piece']}" for n, i in enumerate(changed)))
-    print("metadata=strata.langfix.patch=qwen4-cjk-and-context-v4")
+    print("patched=" + ", ".join(f"{i}:{overrides[n]['piece']}" for n, i in enumerate(changed)))
+    print(f"metadata=strata.langfix.patch={patch_metadata}")
     return 0
 
 

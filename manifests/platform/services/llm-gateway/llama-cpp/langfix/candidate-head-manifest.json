@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "status": "experimental-not-deployed",
+  "base_head": {
+    "repository": "saki-suzuka/Qwen4-35B-A3B-langfix",
+    "revision": "df716cbc5615af6ff42fa238e970d24a20900ccf",
+    "file": "heads/gsq-rco-iq3_xxs/head-langfix.gguf",
+    "sha256": "f6560acf3b366985ee8cbec21fc8a218c42b9f97428b8eb7c94a1aeb47862bd4",
+    "bytes": 540358528
+  },
+  "directions": {
+    "file": "assets/U3.npy",
+    "sha256": "ddbea368fa120554bf306ee67af5070f09756d3d52ccdb52e18f2a36483c55a2"
+  },
+  "tokenlang": {
+    "file": "assets/tokenlang.npy",
+    "sha256": "99f3214e9a99fa6283a3c4f5f9a6592cb7b6c21fc106c1ef24c4231da06507d9"
+  },
+  "corpus_classifier": {
+    "script": "classify_corpus_tokens.py",
+    "script_sha256": "f8a2e89c5441be7bc0e08d2206170bce24ed3a4eade7d40dea2d1f6409b1ab0d",
+    "counts_manifest": "corpus-counts.manifest.json",
+    "counts_manifest_sha256": "25ce82176017867a3db299140be889160fa71781ac87587a3a3c605e3039da0e",
+    "counts": "corpus-counts.npz",
+    "counts_sha256": "14dc5b3c5398b995e18f2d8dca0c8a2bd1554823c6689493378015aa438f3e15",
+    "candidate_file": "corpus-candidates.json",
+    "candidate_file_sha256": "91db12cddf9935ae83da0878e65e4eb8e94cf4015759993f14b1fa2a1b2e90d2",
+    "collectors": {
+      "wikipedia": {"script": "collect_wikipedia_counts.py", "sha256": "806ea6145bc4aa411e30100dfc86045a008738ac73dbfb10490f3857178aaa5b"},
+      "oasst": {"script": "collect_oasst_counts.py", "sha256": "a2d14a2fef1f45ea8062315c516f2b356bcf042d3240317fdd8685fe6870bf03"},
+      "merge": {"script": "merge_corpus_counts.py", "sha256": "83250bd720fc17a3f3a7612ce98708aaaac8749b7595989d48288bf4c94b048e"}
+    },
+    "explicit_fixture_sha256": "47735503387b499371797fcddd4667df52dbac82b8ad06785b5d82ed1b7e0f79",
+    "automatic_rows": 973,
+    "explicit_regression_rows": 19,
+    "total_changed_rows": 992,
+    "unchanged_output_rows": 247328
+  },
+  "generator": {
+    "script": "regenerate_head.py",
+    "script_sha256": "a04fa10524e67ff5666ebf93959088dd05a45ffa21750c1f7ba3b1822cfcd2ef",
+    "metadata": "qwen4-cjk-corpus-v6"
+  },
+  "generated_head": {
+    "file": "head-langfix-v6-corpus.gguf",
+    "sha256": "bf29f21f4ac8e7c3c578aec6504134195b68908a762921b971dddfa29ffa449c",
+    "bytes": 540358528
+  },
+  "evaluation": {
+    "v5_head_sha256": "107fcd52637bb4504f473f403f373396fce222a6158dd950a6702222bb1b39c7",
+    "recorded_v5_engine_decode_median_tok_s": 67.4,
+    "candidate_inference_ab": "not-run",
+    "reason": "The live RTX 3060 Ti had 131 MiB free in the last saved v5 check; no spare GPU Pod is available in this comparison workspace.",
+    "holdout": "corpus-v6-holdout.json"
+  }
+}

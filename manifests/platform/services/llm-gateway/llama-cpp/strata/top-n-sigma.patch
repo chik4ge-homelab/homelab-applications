@@ -1,0 +1,440 @@
+diff --git a/engine/include/strata/kernels/sampler.hpp b/engine/include/strata/kernels/sampler.hpp
+index 159f0f4..336c651 100644
+--- a/engine/include/strata/kernels/sampler.hpp
++++ b/engine/include/strata/kernels/sampler.hpp
+@@ -9,0 +10 @@
++#include <cmath>
+@@ -31,0 +33 @@ struct SamplerParams {
++    float top_n_sigma = 0.0f;    // 0 disables; otherwise mask logits below max - n * sample_stddev, before top_k
+@@ -46,0 +49,27 @@ struct SamplerParams {
++// Host reference for the ACL paper's top-n-sigma filter.  The CUDA sampler computes the same threshold in a
++// parallel prepass over each complete, penalized vocabulary row.  Keep -inf out of the mean and deviation;
++// other non-finite values follow the upstream rule and therefore make the threshold non-finite.
++inline float top_n_sigma_threshold_host(const float* logits, int n_vocab, float n_sigma) {
++    if (n_sigma <= 0.0f || n_vocab <= 1 || logits == nullptr) return -INFINITY;
++    float max_logit = -INFINITY;
++    double mean = 0.0;
++    double m2 = 0.0;
++    int count = 0;
++    for (int i = 0; i < n_vocab; ++i) {
++        const float x = logits[i];
++        if (x == -INFINITY) continue;
++        if (x > max_logit) max_logit = x;
++        const double delta = (double) x - mean;
++        ++count;
++        mean += delta / (double) count;
++        m2 += delta * ((double) x - mean);
++    }
++    // The ACL paper's reference implementation uses torch.std's default unbiased correction (N-1).
++    const double sigma = count > 1 ? std::sqrt(m2 / (double) (count - 1)) : 0.0;
++    return (float) ((double) max_logit - (double) n_sigma * sigma);
++}
++
++inline bool top_n_sigma_keeps(float logit, float threshold, float n_sigma) {
++    return n_sigma <= 0.0f || !(logit < threshold);
++}
++
+diff --git a/engine/src/kernels/cuda/sampler.cu b/engine/src/kernels/cuda/sampler.cu
+index 21c9bb8..98c2272 100644
+--- a/engine/src/kernels/cuda/sampler.cu
++++ b/engine/src/kernels/cuda/sampler.cu
+@@ -102,0 +103,109 @@ __device__ __forceinline__ float apply_penalties(float logit, int count, const S
++// The ACL paper's reference uses torch.std's sample standard deviation (N-1) and the threshold
++// max(logit) - n * sigma. This block-wide helper sees the complete row after logit bias/penalties,
++// excludes existing -inf masks, and is shared by the graph-safe one-block fallback and the split
++// sampler's small prepass. Caller-owned arrays have one entry per warp.
++__device__ __forceinline__ float top_n_sigma_row_threshold(
++        const float* __restrict__ l, int n_vocab, const int* __restrict__ hrow, int hlen,
++        const unsigned int* __restrict__ bits, const SamplerParams& p,
++        double* __restrict__ warp_mean, float* __restrict__ warp_max, int* __restrict__ warp_count,
++        double* __restrict__ warp_m2, double* __restrict__ mean_out, float* __restrict__ threshold_out) {
++    if (!(p.top_n_sigma > 0.0f) || n_vocab <= 1) return -__int_as_float(0x7f800000);
++    const int lane = (int) (threadIdx.x & 31), warp = (int) (threadIdx.x >> 5);
++    double mean = 0.0, m2 = 0.0;
++    float maxv = __int_as_float(0xff800000);
++    int count = 0;
++    for (int v = (int) threadIdx.x; v < n_vocab; v += (int) blockDim.x) {
++        float x = p.logit_bias ? l[v] + p.logit_bias[v] : l[v];
++        if (bits != nullptr && hrow != nullptr && (bits[v >> 5] & (1u << (v & 31))))
++            x = apply_penalties(x, history_count(hrow, hlen, v), p);
++        if (x == -__int_as_float(0x7f800000)) continue;
++        const double delta = (double) x - mean;
++        ++count;
++        mean += delta / (double) count;
++        m2 += delta * ((double) x - mean);
++        if (x > maxv) maxv = x;
++    }
++    for (int off = 16; off > 0; off >>= 1) {
++        const int other_count = __shfl_down_sync(0xFFFFFFFFu, count, off);
++        const double other_mean = __shfl_down_sync(0xFFFFFFFFu, mean, off);
++        const double other_m2 = __shfl_down_sync(0xFFFFFFFFu, m2, off);
++        const float other_max = __shfl_down_sync(0xFFFFFFFFu, maxv, off);
++        if (lane < off && other_count > 0) {
++            if (count == 0) {
++                count = other_count; mean = other_mean; m2 = other_m2;
++            } else {
++                const double delta = other_mean - mean;
++                const int total = count + other_count;
++                m2 += other_m2 + delta * delta * ((double) count * (double) other_count / (double) total);
++                mean += delta * ((double) other_count / (double) total);
++                count = total;
++            }
++        }
++        maxv = fmaxf(maxv, other_max);
++    }
++    if (lane == 0) { warp_mean[warp] = mean; warp_max[warp] = maxv; warp_count[warp] = count; warp_m2[warp] = m2; }
++    __syncthreads();
++    if (warp == 0) {
++        double all_mean = lane < 32 ? warp_mean[lane] : 0.0;
++        double all_m2 = lane < 32 ? warp_m2[lane] : 0.0;
++        float all_max = lane < 32 ? warp_max[lane] : -__int_as_float(0x7f800000);
++        int all_count = lane < 32 ? warp_count[lane] : 0;
++        for (int off = 16; off > 0; off >>= 1) {
++            const int other_count = __shfl_down_sync(0xFFFFFFFFu, all_count, off);
++            const double other_mean = __shfl_down_sync(0xFFFFFFFFu, all_mean, off);
++            const double other_m2 = __shfl_down_sync(0xFFFFFFFFu, all_m2, off);
++            if (lane < off && other_count > 0) {
++                if (all_count == 0) {
++                    all_count = other_count; all_mean = other_mean; all_m2 = other_m2;
++                } else {
++                    const double delta = other_mean - all_mean;
++                    const int total = all_count + other_count;
++                    all_m2 += other_m2 + delta * delta * ((double) all_count * (double) other_count / (double) total);
++                    all_mean += delta * ((double) other_count / (double) total);
++                    all_count = total;
++                }
++            }
++            all_max = fmaxf(all_max, __shfl_down_sync(0xFFFFFFFFu, all_max, off));
++        }
++        if (lane == 0) {
++            *mean_out = all_count > 0 ? all_mean : 0.0;
++            const double sigma = all_count > 1 ? sqrt(all_m2 / (double) (all_count - 1)) : 0.0;
++            *threshold_out = (float) ((double) all_max - (double) p.top_n_sigma * sigma);
++        }
++    }
++    __syncthreads();
++    return *threshold_out;
++}
++
++// A row is reduced by one CTA; each row's threshold is kept separately for the following split top-k CTAs.
++__global__ void top_n_sigma_threshold_kernel(const float* __restrict__ logits, int n_vocab,
++                                             const int* __restrict__ history, int history_len,
++                                             const SamplerParams p, float* __restrict__ thresholds) {
++    const int t = (int) blockIdx.x;
++    const float* l = logits + (size_t) t * n_vocab;
++    const int* hrow = history ? history + (size_t) t * history_len : nullptr;
++    int hlen = 0;
++    if (hrow != nullptr) {
++        hlen = p.penalty_last_n < history_len ? p.penalty_last_n : history_len;
++        if (hlen < 0) hlen = 0;
++        hrow += history_len - hlen;
++    }
++    extern __shared__ unsigned int bits[];
++    const int words = (n_vocab + 31) / 32;
++    const bool use_bits = hrow != nullptr && hlen > 0 && words > 0;
++    if (use_bits) {
++        for (int w = (int) threadIdx.x; w < words; w += (int) blockDim.x) bits[w] = 0u;
++        __syncthreads();
++        for (int i = (int) threadIdx.x; i < hlen; i += (int) blockDim.x) {
++            const int v = hrow[i];
++            if (v >= 0 && v < n_vocab) atomicOr(&bits[v >> 5], 1u << (v & 31));
++        }
++        __syncthreads();
++    }
++    __shared__ double warp_mean[32], warp_m2[32], mean;
++    __shared__ float warp_max[32], threshold;
++    __shared__ int warp_count[32];
++    thresholds[t] = top_n_sigma_row_threshold(l, n_vocab, hrow, hlen, use_bits ? bits : nullptr, p,
++                                               warp_mean, warp_max, warp_count, warp_m2, &mean, &threshold);
++}
++
+@@ -361 +470 @@ __global__ void sampler_kernel(const float* __restrict__ logits, int n_vocab, in
+-            const float s = apply_penalties(p.logit_bias ? l[v] + p.logit_bias[v] : l[v], hit_count(v), p);
++            float s = apply_penalties(p.logit_bias ? l[v] + p.logit_bias[v] : l[v], hit_count(v), p);
+@@ -593,0 +703,7 @@ sampler_one_block_kernel(const float* __restrict__ logits, int n_vocab, const in
++    __shared__ double sigma_warp_mean[32], sigma_warp_m2[32], sigma_mean;
++    __shared__ float sigma_warp_max[32], sigma_threshold;
++    __shared__ int sigma_warp_count[32];
++    const float sigma_threshold_value = top_n_sigma_row_threshold(
++        l, n_vocab, hrow, hlen, use_bits ? penal_bits : nullptr, p,
++        sigma_warp_mean, sigma_warp_max, sigma_warp_count, sigma_warp_m2, &sigma_mean, &sigma_threshold);
++
+@@ -607 +723,2 @@ sampler_one_block_kernel(const float* __restrict__ logits, int n_vocab, const in
+-            const float s = apply_penalties(p.logit_bias ? l[v] + p.logit_bias[v] : l[v], hit_count(v), p);
++            float s = apply_penalties(p.logit_bias ? l[v] + p.logit_bias[v] : l[v], hit_count(v), p);
++            if (p.top_n_sigma > 0.0f && s < sigma_threshold_value) s = __int_as_float(0xff800000);
+@@ -701 +818,2 @@ sampler_split_part_kernel(const float* __restrict__ logits, int n_vocab, const i
+-                          int history_len, const SamplerParams p, int k, int n_blocks, int2* __restrict__ cand) {
++                          int history_len, const SamplerParams p, int k, int n_blocks, int2* __restrict__ cand,
++                          const float* __restrict__ sigma_thresholds = nullptr) {
+@@ -728,0 +847,2 @@ sampler_split_part_kernel(const float* __restrict__ logits, int n_vocab, const i
++    const float sigma_threshold = sigma_thresholds ? sigma_thresholds[t] : -__int_as_float(0x7f800000);
++
+@@ -745,0 +866,5 @@ sampler_split_part_kernel(const float* __restrict__ logits, int n_vocab, const i
++    if (sigma_thresholds != nullptr) {
++#pragma unroll
++        for (int j = 0; j < kSplitPerLane; ++j)
++            if (s[j] < sigma_threshold) s[j] = __int_as_float(0xff800000);
++    }
+@@ -1381,0 +1507 @@ bool sample_tokens_slots(const float* logits, int n_vocab, const SamplerSlotRow*
++            r.params.top_n_sigma > 0.0f ||
+@@ -1426 +1552 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
+-    } else if (sampled_path() == SampledPath::Old) {
++    } else if (sampled_path() == SampledPath::Old && !(p.top_n_sigma > 0.0f)) {
+@@ -1439,2 +1565,3 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
+-        if (sampled_path() == SampledPath::Split && n_blocks <= kSplitMaxBlocks && n_tokens <= kSplitMaxRows &&
+-            !stream_capturing(stream))
++        const bool can_split = sampled_path() == SampledPath::Split && n_blocks <= kSplitMaxBlocks &&
++                               n_tokens <= kSplitMaxRows && !stream_capturing(stream);
++        if (can_split) {
+@@ -1442 +1569,3 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
+-            scratch = split_scratch(stream, (size_t) (n_tokens > 16 ? n_tokens : 16) * n_blocks * kSelMax);
++            scratch = split_scratch(stream, (size_t) (n_tokens > 16 ? n_tokens : 16) * n_blocks * kSelMax +
++                                             (p.top_n_sigma > 0.0f ? (size_t) ((n_tokens * sizeof(float) + sizeof(int2) - 1) / sizeof(int2)) : 0));
++        }
+@@ -1443,0 +1573,5 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
++            const size_t cand_entries = (size_t) (n_tokens > 16 ? n_tokens : 16) * n_blocks * kSelMax;
++            float* sigma_thresholds = p.top_n_sigma > 0.0f ? reinterpret_cast<float*>(scratch + cand_entries) : nullptr;
++            if (sigma_thresholds != nullptr)
++                top_n_sigma_threshold_kernel<<<(unsigned) n_tokens, 1024, shmem, (cudaStream_t) stream>>>(
++                    logits, n_vocab, history, history_len, p, sigma_thresholds);
+@@ -1446 +1580 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
+-                                                                 n_blocks, scratch);
++                                                                 n_blocks, scratch, sigma_thresholds);
+@@ -1524 +1658,3 @@ static bool sample_tokens_spec_impl(const float* logits, int n_tokens, int n_voc
+-    int2* scratch = split_scratch(stream, (size_t) (n_tokens > 16 ? n_tokens : 16) * n_blocks * kSelMax);
++    const size_t cand_entries = (size_t) (n_tokens > 16 ? n_tokens : 16) * n_blocks * kSelMax;
++    const size_t sigma_entries = p.top_n_sigma > 0.0f ? (size_t) ((n_tokens * sizeof(float) + sizeof(int2) - 1) / sizeof(int2)) : 0;
++    int2* scratch = split_scratch(stream, cand_entries + sigma_entries);
+@@ -1525,0 +1662,5 @@ static bool sample_tokens_spec_impl(const float* logits, int n_tokens, int n_voc
++    float* sigma_thresholds = p.top_n_sigma > 0.0f ? reinterpret_cast<float*>(scratch + cand_entries) : nullptr;
++    if (sigma_thresholds != nullptr)
++        top_n_sigma_threshold_kernel<<<(unsigned) n_tokens, 1024,
++            (history != nullptr && history_len > 0 && p.penalty_last_n > 0) ? (unsigned) ((n_vocab + 31) / 32) * sizeof(unsigned) : 0,
++            (cudaStream_t) stream>>>(logits, n_vocab, history, history_len, p, sigma_thresholds);
+@@ -1527 +1668,2 @@ static bool sample_tokens_spec_impl(const float* logits, int n_tokens, int n_voc
+-                                (cudaStream_t) stream>>>(logits, n_vocab, history, history_len, p, k, n_blocks, scratch);
++                                (cudaStream_t) stream>>>(logits, n_vocab, history, history_len, p, k, n_blocks, scratch,
++                                                        sigma_thresholds);
+diff --git a/engine/src/kernels/top_n_sigma_test.cpp b/engine/src/kernels/top_n_sigma_test.cpp
+new file mode 100644
+index 0000000..1c34269
+--- /dev/null
++++ b/engine/src/kernels/top_n_sigma_test.cpp
+@@ -0,0 +1,107 @@
++// CPU numerical contract for the paper's top-n-sigma rule and speculative rejection.
++#include "strata/kernels/sampler.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <limits>
++#include <random>
++#include <vector>
++
++namespace {
++int failures = 0;
++void check(bool ok, const char* name) {
++    std::printf("  %-48s %s\n", name, ok ? "ok" : "FAIL");
++    failures += !ok;
++}
++
++std::vector<float> probabilities(const std::vector<float>& logits) {
++    float mx = -std::numeric_limits<float>::infinity();
++    for (float x : logits) if (std::isfinite(x)) mx = std::max(mx, x);
++    std::vector<float> p(logits.size(), 0.0f);
++    double sum = 0.0;
++    for (size_t i = 0; i < logits.size(); ++i) {
++        if (std::isfinite(logits[i])) { p[i] = std::exp(logits[i] - mx); sum += p[i]; }
++    }
++    for (float& x : p) x = (float) (x / sum);
++    return p;
++}
++
++int draw(const std::vector<float>& p, std::mt19937& rng) {
++    std::uniform_real_distribution<double> u(0.0, 1.0);
++    const double x = u(rng);
++    double c = 0.0;
++    for (size_t i = 0; i < p.size(); ++i) if ((c += p[i]) > x) return (int) i;
++    return (int) p.size() - 1;
++}
++
++int speculative_draw(const std::vector<float>& p, const std::vector<float>& q, std::mt19937& rng) {
++    const int y = draw(q, rng);
++    std::uniform_real_distribution<double> u(0.0, 1.0);
++    if (q[(size_t) y] > 0.0f && u(rng) < std::min(1.0, (double) p[(size_t) y] / q[(size_t) y])) return y;
++    std::vector<float> residual(p.size());
++    double mass = 0.0;
++    for (size_t i = 0; i < p.size(); ++i) { residual[i] = std::max(0.0f, p[i] - q[i]); mass += residual[i]; }
++    if (!(mass > 0.0)) return draw(p, rng);
++    for (float& x : residual) x = (float) (x / mass);
++    return draw(residual, rng);
++}
++} // namespace
++
++int main() {
++    using strata::kernels::top_n_sigma_keeps;
++    using strata::kernels::top_n_sigma_threshold_host;
++    const float finite[] = {6.0f, 5.0f, 4.0f, 3.0f, 2.0f};
++    const float expected_sigma = std::sqrt(2.5f);
++    const bool thresholds = std::fabs(top_n_sigma_threshold_host(finite, 5, 1.0f) - (6.0f - expected_sigma)) < 1e-5f;
++    check(thresholds, "paper threshold uses sample stddev (N-1)");
++    bool n_cases = true;
++    for (const auto [n, expected] : {std::pair{0.8f, 2}, std::pair{1.0f, 2}, std::pair{1.3f, 3}}) {
++        const float cutoff = top_n_sigma_threshold_host(finite, 5, n);
++        int kept = 0;
++        for (float x : finite) kept += top_n_sigma_keeps(x, cutoff, n);
++        n_cases = n_cases && kept == expected;
++    }
++    check(n_cases, "n=0.8/1.0/1.3 keep hand-computed IDs");
++    const float scaled[] = {12.0f, 10.0f, 8.0f, 6.0f, 4.0f};
++    const float scaled_cut = top_n_sigma_threshold_host(scaled, 5, 1.0f);
++    bool scale_invariant = true;
++    for (size_t i = 0; i < 5; ++i)
++        scale_invariant = scale_invariant && (finite[i] >= top_n_sigma_threshold_host(finite, 5, 1.0f)) == (scaled[i] >= scaled_cut);
++    check(scale_invariant, "positive temperature scaling preserves the cutoff set");
++    const float masked[] = {6.0f, 5.0f, 4.0f, 3.0f, -INFINITY};
++    const float mcut = top_n_sigma_threshold_host(masked, 5, 1.0f);
++    check(std::isinf(masked[4]) && masked[4] < 0 && !top_n_sigma_keeps(masked[4], mcut, 1.0f),
++          "pre-masked -inf stays excluded and does not set sigma");
++    const float one[] = {4.0f, -INFINITY, -INFINITY};
++    const float one_cut = top_n_sigma_threshold_host(one, 3, 0.8f);
++    check(top_n_sigma_keeps(4.0f, one_cut, 0.8f) && !top_n_sigma_keeps(-INFINITY, one_cut, 0.8f),
++          "single valid logit and -inf tail remain safe");
++    const float bad[] = {1.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f};
++    const float bad_cut = top_n_sigma_threshold_host(bad, 3, 1.0f);
++    check(std::isnan(bad_cut) && top_n_sigma_keeps(0.0f, bad_cut, 1.0f),
++          "non-finite rows do not create an empty support");
++    const float extreme[] = {1.0e30f, 1.0e30f - 1.0e24f, 1.0e30f - 2.0e24f, -1.0e30f};
++    const float extreme_cut = top_n_sigma_threshold_host(extreme, 4, 1.0f);
++    check(std::isfinite(extreme_cut) && top_n_sigma_keeps(extreme[0], extreme_cut, 1.0f),
++          "large finite logits keep a finite head threshold");
++    const float no_filter = top_n_sigma_threshold_host(finite, 5, 0.0f);
++    check(no_filter == -INFINITY && top_n_sigma_keeps(-100.0f, no_filter, 0.0f),
++          "disabled mode is an identity filter");
++
++    std::vector<float> target(finite, finite + 5);
++    const float cut = top_n_sigma_threshold_host(target.data(), (int) target.size(), 0.8f);
++    for (float& x : target) if (x < cut) x = -INFINITY;
++    const std::vector<float> p = probabilities(target);
++    const std::vector<float> q = probabilities({5.0f, 4.7f, 4.2f, 4.0f, 3.4f}); // draft support differs
++    std::vector<int> seen(p.size(), 0);
++    std::mt19937 rng(20261224);
++    constexpr int draws = 200000;
++    for (int i = 0; i < draws; ++i) ++seen[(size_t) speculative_draw(p, q, rng)];
++    double max_error = 0.0;
++    for (size_t i = 0; i < p.size(); ++i)
++        max_error = std::max(max_error, std::fabs((double) seen[i] / draws - (double) p[i]));
++    check(max_error < 0.008, "speculative rejection preserves filtered target marginal");
++    std::printf("top_n_sigma_test: %d failures (max marginal error %.5f)\n", failures, max_error);
++    return failures ? 1 : 0;
++}
+diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
+index 66e8342..b89e1f2 100644
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -1066,0 +1067 @@ struct Options {
++    float top_n_sigma = 0.0f;
+@@ -1628 +1629 @@ void usage() {
+-                 "  --top-k N --top-p F --temperature F\n"
++                 "  --top-k N --top-p F --top-n-sigma F --temperature F\n"
+@@ -4515,0 +4517 @@ int main(int argc, char** argv) {
++        else if (a == "--top-n-sigma") o.top_n_sigma = (float) std::atof(next("--top-n-sigma"));
+@@ -6335 +6337,2 @@ int main(int argc, char** argv) {
+-        o.top_p <= 0 || o.top_p > 1 || o.top_k < 0 || o.expert_cache < -1 ||
++        o.top_p <= 0 || o.top_p > 1 || !std::isfinite(o.top_n_sigma) || o.top_n_sigma < 0 ||
++        o.top_k < 0 || o.expert_cache < -1 ||
+@@ -14349,0 +14353 @@ int main(int argc, char** argv) {
++    sp.top_n_sigma = o.top_n_sigma;
+@@ -27264 +27268 @@ int main(int argc, char** argv) {
+-            float req_temperature = 0.0f, req_top_p = 1.0f;
++            float req_temperature = 0.0f, req_top_p = 1.0f, req_top_n_sigma = o.top_n_sigma;
+@@ -27356,0 +27361 @@ int main(int argc, char** argv) {
++                    else if (key == "top_n_sigma") req_top_n_sigma = fv;
+@@ -27420,0 +27426,4 @@ int main(int argc, char** argv) {
++            if (!std::isfinite(req_top_n_sigma) || req_top_n_sigma < 0.0f) {
++                std::printf("ERR top_n_sigma: expected a finite number >= 0\n");
++                continue;
++            }
+@@ -27441,0 +27451 @@ int main(int argc, char** argv) {
++                s.top_n_sigma = req_top_n_sigma;
+diff --git a/terminal/serve/server.py b/terminal/serve/server.py
+index bf00592..81f2a90 100644
+--- a/terminal/serve/server.py
++++ b/terminal/serve/server.py
+@@ -1824,0 +1825,3 @@ class StrataEngine:
++        tns = sampling.get("top_n_sigma")
++        if isinstance(tns, (int, float)) and not isinstance(tns, bool) and math.isfinite(float(tns)) and float(tns) > 0.0:
++            keys += f" top_n_sigma={float(tns)!r}"
+diff --git a/terminal/serve/server_parts/http_api.py b/terminal/serve/server_parts/http_api.py
+index 7369929..0fc26d1 100644
+--- a/terminal/serve/server_parts/http_api.py
++++ b/terminal/serve/server_parts/http_api.py
+@@ -332 +332 @@ def origins_of(value, key: str, wildcard: bool) -> list[str]:
+-SHARED_KEYS = ("reasoning_effort", "reasoning_budget_tokens", "temperature", "top_p", "top_k", "seed", "max_tokens",
++SHARED_KEYS = ("reasoning_effort", "reasoning_budget_tokens", "temperature", "top_p", "top_n_sigma", "top_k", "seed", "max_tokens",
+@@ -410,0 +411,3 @@ def clean_shared_defaults(d, hy4: bool = False, qwen4: bool = False, ling32: boo
++        elif key == "top_n_sigma":
++            if not number or not math.isfinite(float(value)) or value < 0:
++                raise ValueError("top_n_sigma: a finite number >= 0")
+@@ -434 +437 @@ def clean_shared_defaults(d, hy4: bool = False, qwen4: bool = False, ling32: boo
+-        out[key] = float(value) if key in ("temperature", "top_p") else value
++        out[key] = float(value) if key in ("temperature", "top_p", "top_n_sigma") else value
+@@ -545 +548 @@ def sampling_defaults_from_config(cfg: dict) -> dict:
+-    presence_penalty, repetition_penalty (also written repeat_penalty), frequency_penalty, penalty_last_n (also
++    top_n_sigma, presence_penalty, repetition_penalty (also written repeat_penalty), frequency_penalty, penalty_last_n (also
+@@ -569,0 +573,4 @@ def sampling_defaults_from_config(cfg: dict) -> dict:
++        elif key == "top_n_sigma":
++            if not number or not math.isfinite(float(value)) or value < 0:
++                raise SystemExit(f"[strata] config sampling.top_n_sigma={value!r}: expected a finite number >= 0")
++            out[key] = float(value)
+@@ -640 +647 @@ def check_request_sampling(req) -> None:
+-    for key, integer in (("temperature", False), ("top_p", False), ("min_p", False), ("presence_penalty", False),
++    for key, integer in (("temperature", False), ("top_p", False), ("top_n_sigma", False), ("min_p", False), ("presence_penalty", False),
+@@ -662,0 +670,2 @@ def check_request_sampling(req) -> None:
++        if key == "top_n_sigma" and value < 0:
++            raise ValueError("top_n_sigma: a number >= 0")
+@@ -717 +726 @@ SAMPLING_PARAM_KEYS = (
+-    "temperature", "top_p", "top_k", "min_p",
++    "temperature", "top_p", "top_n_sigma", "top_k", "min_p",
+diff --git a/terminal/serve/test_top_n_sigma_api.py b/terminal/serve/test_top_n_sigma_api.py
+new file mode 100644
+index 0000000..29d626f
+--- /dev/null
++++ b/terminal/serve/test_top_n_sigma_api.py
+@@ -0,0 +1,35 @@
++import unittest
++
++from serve.server import (
++    StrataEngine,
++    check_request_sampling,
++    request_asks_sampling,
++    sampling_defaults_from_config,
++)
++from serve.server_parts.http_api import SAMPLING_PARAM_KEYS, clean_shared_defaults
++
++
++class TopNSigmaApiTest(unittest.TestCase):
++    def test_request_settings_and_engine_forwarding(self):
++        req = {"top_n_sigma": "0.8", "temperature": 0.7}
++        check_request_sampling(req)
++        self.assertEqual(req["top_n_sigma"], 0.8)
++        self.assertIn("top_n_sigma", SAMPLING_PARAM_KEYS)
++        self.assertTrue(request_asks_sampling(req))
++        self.assertEqual(clean_shared_defaults({"top_n_sigma": 1.3}), {"top_n_sigma": 1.3})
++        self.assertEqual(sampling_defaults_from_config({"sampling": {"top_n_sigma": 1.0}}),
++                         {"top_n_sigma": 1.0})
++        self.assertIn("top_n_sigma=0.8", StrataEngine.sampling_keys(req))
++
++    def test_invalid_request_and_defaults_are_rejected(self):
++        for value in (-0.1, float("nan"), float("inf"), True, "bad"):
++            with self.subTest(value=value), self.assertRaises((ValueError, SystemExit)):
++                check_request_sampling({"top_n_sigma": value})
++        with self.assertRaises(ValueError):
++            clean_shared_defaults({"top_n_sigma": -1.0})
++        with self.assertRaises(SystemExit):
++            sampling_defaults_from_config({"sampling": {"top_n_sigma": float("nan")}})
++
++
++if __name__ == "__main__":
++    unittest.main()
