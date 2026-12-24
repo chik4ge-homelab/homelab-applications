@@ -34,7 +34,7 @@ spec:
           effect: PreferNoSchedule
       containers:
         - name: strata-qwen4
-          image: ghcr.io/chik4ge-homelab/strata-qwen4:915cd60aa1347169faee3bf27ed35e016aea7017
+          image: ghcr.io/chik4ge-homelab/strata-qwen4:79a8356cb7fc767a72a23d6bf4af6b8eff07d347
           imagePullPolicy: IfNotPresent
           env:
             - name: FAMILY
@@ -115,7 +115,7 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 6
         - name: spill-metrics
-          image: ghcr.io/chik4ge-homelab/strata-qwen4:915cd60aa1347169faee3bf27ed35e016aea7017
+          image: ghcr.io/chik4ge-homelab/strata-qwen4:79a8356cb7fc767a72a23d6bf4af6b8eff07d347
           imagePullPolicy: IfNotPresent
           command:
             - /opt/strata/terminal/python/bin/python3
