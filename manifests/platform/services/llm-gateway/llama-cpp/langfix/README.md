@@ -28,7 +28,7 @@ comparisons: `初步` (ID 108764; Japanese `初歩` uses different tokens) and
 `-progress` (ID 51501; the bare `progress` token is left unchanged). The v4
 output then chose the distinct leading-space token ` progress` (ID 4936), so
 v5 adds that exact row while preserving the bare English token. The active
-candidate is `head-langfix-v5.gguf`; its SHA-256 is recorded in the service
+artifact is `head-langfix-v5.gguf`; its SHA-256 is recorded in the service
 README.
 
 For a Chinese override, the script applies the same published coefficient,
@@ -66,9 +66,35 @@ so the output can be recreated without committing the 540 MB head to Git.
 
 ## Review controls
 
-The live LiteLLM comparison uses the same fixed Japanese/code prompts, model
-ID, seed, temperature, and token limits as the recorded baseline. It includes
-numbered Japanese, a generic agent progress update after source retrieval,
-the `git clone`/`source`/container `image`/`build` explanation, code output,
-an English-only requested sentence, and the JNLI English label. Short tests
-do not establish 256K-by-2 memory capacity.
+The live LiteLLM comparison used the same model ID, seed, temperature, and
+limits for the v4 and v5 fixed prompts. It included numbered Japanese, an
+agent progress update, a repository-retrieval status, the `git clone`/`source`/
+container `image`/`build` explanation, code output, two English-only controls,
+and the JNLI English label. All nine v5 requests including warmup returned
+HTTP 200; no prompt tokens were reused.
+
+The v4 status output ended with `進 progress 報告`; v5 used the Japanese
+`進歩報告`. The repository-retrieval status was also Japanese. The English
+control retained `source`, `image`, `build`, `clone`, `found`, and `progress`,
+and JNLI returned `entailment`. No screenshot-specific repository details were
+used. The exact Chinese screenshot forms were added to the row fixtures, but
+their generation was not deliberately induced in this small comparison.
+
+| Engine measure | v4 | v5 |
+| --- | ---: | ---: |
+| Median decode | 59.7 tok/s | 36.0 tok/s |
+| Median prefill | 209.7 tok/s | 109.9 tok/s |
+| DFlash2 drafts accepted | 470 / 942 (49.9%) | 473 / 959 (49.3%) |
+| cgroup memory peak | 29.20 GB | 29.73 GB |
+| VRAM after requests | 7,699 MiB used, 143 MiB free | 7,699 MiB used, 143 MiB free |
+
+These are short prompts (45–89 input tokens, at most 320 output tokens), not a
+long-context or 1K-token throughput test. The v5 cgroup reported no CPU
+throttling or OOM events. The lower v5 speed was not explained by this test;
+the row correction only changes one vocabulary row, and the after-test GPU
+snapshot does not show its clocks during inference. Do not treat this sample as
+proof that v5 caused a general speed regression or met the 70 tok/s target.
+The code sample produced a plausible function but validates quantities after
+combining same-code rows, so an invalid row could be offset by another row; it
+does not fully pass the per-input validation requirement. Short tests do not
+establish 256K-by-2 memory capacity.
