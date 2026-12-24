@@ -24,13 +24,13 @@ Nano PVC resources remain declared and untouched for rollback/data retention.
 The IQ3_XXS runtime layers the single-tensor Q8_0 language-steered output head
 from `saki-suzuka/Qwen4-35B-A3B-langfix` at revision
 `df716cbc5615af6ff42fa238e970d24a20900ccf` using Strata's
-`native-head-gguf` option. The deployed head is `head-langfix-v2.gguf`,
+`native-head-gguf` option. The deployed head is `head-langfix-v3.gguf`,
 540358528 bytes, SHA-256
-`cd62e696c7c46bdcca4df98bd1a66ba692cbd2cc1d249a81c25af6a72a4d5243`.
+`697e448549a9c0c202b5d629649a2fd45105900ef1274be6155306d8e0308017`.
 It is generated from the original IQ3_XXS head at that same revision
 (540358464 bytes, SHA-256
 `f6560acf3b366985ee8cbec21fc8a218c42b9f97428b8eb7c94a1aeb47862bd4`) by
-changing 16 output-token rows only. The two ISTA-DASLab base shards, their
+changing 17 output-token rows only. The two ISTA-DASLab base shards, their
 quantization, and the DFlash2 draft remain unchanged. The row-level fixture,
 source asset checksums, and CPU-only regeneration script are in
 [`langfix/README.md`](langfix/README.md). The generated header changes the

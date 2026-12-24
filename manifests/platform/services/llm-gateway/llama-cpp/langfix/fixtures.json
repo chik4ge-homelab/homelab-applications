@@ -99,6 +99,13 @@
       "reason": "High-confidence Chinese connective; Japanese typically uses そのため."
     },
     {
+      "id": 108764,
+      "piece": "初步",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Simplified Chinese form of preliminary; Japanese uses 初歩 with 歩."
+    },
+    {
       "id": 69867,
       "piece": " Shake",
       "from": "other",

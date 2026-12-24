@@ -15,13 +15,19 @@ The included small source assets are from that same revision:
 | `assets/tokenlang.npy` | `99f3214e9a99fa6283a3c4f5f9a6592cb7b6c21fc106c1ef24c4231da06507d9` | 497,494 bytes |
 
 The fixture list records token IDs returned by the live Qwen4 tokenizer and
-their original language labels. It relabels 13 high-confidence Chinese
+their original language labels. It relabels 14 high-confidence Chinese
 multi-character or simplified-character rows and three exact English pieces
 that escaped the published lowercase matcher (` Shake`, ` protecting`, and
 ` found`). It leaves the normal technical pieces `source`, ` image`, ` build`
 and ` clone`, the bare English `found` row, and the English JNLI labels out of
 the patch list. A `clone` command in English is therefore distinct from
 Chinese `克隆`.
+
+The active generated artifact is `head-langfix-v3.gguf`, 540358528 bytes,
+SHA-256 `697e448549a9c0c202b5d629649a2fd45105900ef1274be6155306d8e0308017`.
+The final one-row addition (`初步`) was prompted by that exact simplified
+Chinese form appearing in a short agent-status comparison; the live tokenizer
+returned ID 108764 while Japanese `初歩` uses different tokens.
 
 For a Chinese override, the script applies the same published coefficient,
 `-45 * (u_ja + u_ko)`. For an English override it applies the published
@@ -31,7 +37,7 @@ shape, or quantization type differs. It then checks that each selected row
 changed and every other `output.weight` row is byte-identical to the base.
 This incremental method avoids a 35B model download and a full-head rebuild.
 
-The generated GGUF adds `strata.langfix.patch=qwen4-cjk-and-context-v1` in its
+The generated GGUF adds `strata.langfix.patch=qwen4-cjk-and-context-v2` in its
 header. That changes the head's size and the first MiB sampled by Strata's
 session-model fingerprint, so old KV checkpoints cannot be adopted under the
 corrected head. Model weights and the DFlash2 draft remain otherwise
@@ -49,7 +55,7 @@ PYTHONPATH=/path/to/Strata/engine/third_party/strata-gguf-py \
   --base-head /path/to/head-langfix.gguf \
   --u3 assets/U3.npy \
   --tokenlang assets/tokenlang.npy \
-  --out /path/to/head-langfix-v2.gguf
+  --out /path/to/head-langfix-v3.gguf
 ```
 
 The source repository is Apache-2.0. The base-head revision, both small asset
