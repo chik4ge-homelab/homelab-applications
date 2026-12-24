@@ -82,6 +82,8 @@ their generation was not deliberately induced in this small comparison.
 
 | Engine measure | v4 | v5 |
 | --- | ---: | ---: |
+| LiteLLM TTFT median | 0.765 s | 0.999 s |
+| LiteLLM wall median | 3.274 s | 3.565 s |
 | Median decode | 59.7 tok/s | 36.0 tok/s |
 | Median prefill | 209.7 tok/s | 109.9 tok/s |
 | DFlash2 drafts accepted | 470 / 942 (49.9%) | 473 / 959 (49.3%) |
