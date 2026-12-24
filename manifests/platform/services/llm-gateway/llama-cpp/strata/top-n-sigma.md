@@ -48,16 +48,12 @@ The CPU test covers hand-computed thresholds, `n=0.8/1.0/1.3`, temperature
 scaling, negative-infinity masks, singleton and non-finite rows, large finite
 logits, disabled identity, and speculative-sampling target marginals. The API
 test covers field forwarding, shared defaults, request parsing, and invalid
-values. Existing spill tests are also run in CI. CUDA compilation remains the
-next required check; there is no GPU timing, sampler CUDA parity, output
-quality, or LiteLLM inference result yet. The current 8 GiB GPU has about
-131 MiB free in the last saved v5 measurement, so testing a second model/head
-in the live Pod is unsafe. Do not deploy this branch as a result of the
-compile-only comparison.
+values. Existing spill tests are also run in CI. The successful full CUDA image
+build and sequential LiteLLM A/B are recorded in
+[`../live-ab-results.md`](../live-ab-results.md). The A/B found no consistent
+Top-nσ quality or speed improvement. Positive-n samples had lower DFlash2
+acceptance than the n=0 sample; the speed samples were not cache-matched.
 
-After a successful CI build, use the resulting branch-tagged image in an
-isolated GPU environment with the same DFlash2 draft, model, prompt suite,
-seed, top-k/top-p/temperature, and cache state. Compare baseline (`n=0`) with
-`n=0.8`, `1.0`, and `1.3`; capture API text, filtered-support size, DFlash2
-accept/propose counts, sampler latency, decode rate, memory, and correctness.
-The current production path stays at `n=0` until that comparison is done.
+No statistical CUDA sampler parity test or 256K/two-request test was run. The
+live measurements used one 192-token prompt for the n sweep and a small fixed
+fixture suite for the heads. The current production path stays at n=0.

@@ -140,9 +140,12 @@ The generated candidate head was 540,358,528 bytes with SHA-256
 `bf29f21f4ac8e7c3c578aec6504134195b68908a762921b971dddfa29ffa449c`; it changed
 992 rows (the existing 19 explicit overrides plus 973 corpus candidates) and
 left 247,328 `output.weight` rows byte-identical. The 540 MB GGUF is not kept in
-Git. This branch is a reproducibility/build candidate only: there is no
-candidate inference A/B, quality result, or speed measurement yet. Do not
-deploy it on the strength of corpus counts alone.
+Git. A sequential live LiteLLM A/B was later run with the candidate image, v5
+head, v6 corpus head, and Top-nσ settings. The v6 head fixed one
+numbered-Japanese fixture but did not improve the suite broadly; Top-nσ did not
+show consistent quality or speed gains. The candidate was not adopted. See
+[`../live-ab-results.md`](../live-ab-results.md) for measurements and the
+memory limit observed during the run.
 
 Regenerate the corpus candidates first, then regenerate the head from the
 same pinned base. `corpus-candidates.json` must match the manifest checksums;
@@ -206,7 +209,9 @@ probabilities would make rejection sampling incorrect. `sample_tokens_slots`
 declines this optional sampler and falls back to the existing row-wise path.
 
 CPU hand-calculation, API forwarding/validation, clean patch application and
-existing conversation-spill tests pass. A CUDA CI build is the next required
-source check. This branch has not run a GPU sampler parity test, top-nσ
-latency test, v5/v6 quality A/B, or LiteLLM request. The live v5 and its
-settings remain unchanged.
+existing conversation-spill tests pass. The full CUDA image build succeeded
+in Actions run `51634773559`. A sequential LiteLLM A/B then covered v5-head
+control, v6 head, and `n=0/0.8/1.0/1.3`, including live latency, DFlash2
+acceptance, and output quality. It did not include a statistical CUDA sampler
+parity test, cache-matched speed comparison, or long-context/concurrent test.
+The candidate was not adopted; the live v5 and its settings remain unchanged.

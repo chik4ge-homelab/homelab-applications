@@ -49,8 +49,8 @@
   "evaluation": {
     "v5_head_sha256": "107fcd52637bb4504f473f403f373396fce222a6158dd950a6702222bb1b39c7",
     "recorded_v5_engine_decode_median_tok_s": 67.4,
-    "candidate_inference_ab": "not-run",
-    "reason": "The live RTX 3060 Ti had 131 MiB free in the last saved v5 check; no spare GPU Pod is available in this comparison workspace.",
+    "candidate_inference_ab": "ran-sequentially; not-adopted",
+    "reason": "The v6 head fixed one numbered-Japanese fixture but did not improve the suite broadly; both candidate and restored v5 runs reached the 32 GiB cgroup peak (OOM count 0). See ../live-ab-results.md.",
     "holdout": "corpus-v6-holdout.json"
   }
 }
