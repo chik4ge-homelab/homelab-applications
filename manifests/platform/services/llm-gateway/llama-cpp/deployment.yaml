@@ -72,7 +72,7 @@ spec:
                 conversation-cache-mib=4096 conversation-cache-slots=2
                 conversation-spill-persist=on conversation-spill-idle-s=20
                 conversation-spill-mib=16384
-                native-head-gguf=/data/Strata-data/models/qwen4-35b-a3b/head-langfix.gguf
+                native-head-gguf=/data/Strata-data/models/qwen4-35b-a3b/head-langfix-v2.gguf
           ports:
             - name: llama-http
               containerPort: 8000

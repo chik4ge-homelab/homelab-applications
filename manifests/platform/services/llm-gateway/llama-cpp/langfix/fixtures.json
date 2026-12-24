@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "source": {
+    "repository": "saki-suzuka/Qwen4-35B-A3B-langfix",
+    "revision": "df716cbc5615af6ff42fa238e970d24a20900ccf",
+    "tokenlang_sha256": "99f3214e9a99fa6283a3c4f5f9a6592cb7b6c21fc106c1ef24c4231da06507d9",
+    "u3_sha256": "ddbea368fa120554bf306ee67af5070f09756d3d52ccdb52e18f2a36483c55a2"
+  },
+  "overrides": [
+    {
+      "id": 117377,
+      "piece": "克隆",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Chinese word for cloning; Japanese normally uses 複製 or クローン."
+    },
+    {
+      "id": 109614,
+      "piece": "找到了",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Chinese phrase meaning found; a common Japanese sentence would use 見つかった."
+    },
+    {
+      "id": 112278,
+      "piece": "第一步",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Chinese simplified 步; Japanese uses 第一歩."
+    },
+    {
+      "id": 118445,
+      "piece": "第二步",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Chinese simplified 步; Japanese uses 第二歩."
+    },
+    {
+      "id": 124373,
+      "piece": "第三步",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Chinese simplified 步; Japanese uses 第三歩."
+    },
+    {
+      "id": 141818,
+      "piece": "第四步",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Chinese simplified 步; Japanese uses 第四歩."
+    },
+    {
+      "id": 99577,
+      "piece": "第五",
+      "from": "ja",
+      "to": "zh",
+      "reason": "First piece of the Chinese tokenization of 第五步."
+    },
+    {
+      "id": 96276,
+      "piece": "步",
+      "from": "ja",
+      "to": "zh",
+      "reason": "Simplified Chinese character; Japanese step uses 歩."
+    },
+    {
+      "id": 99924,
+      "piece": "首先",
+      "from": "ja",
+      "to": "zh",
+      "reason": "High-confidence Chinese discourse marker; Japanese typically uses まず."
+    },
+    {
+      "id": 103837,
+      "piece": "其次",
+      "from": "ja",
+      "to": "zh",
+      "reason": "High-confidence Chinese discourse marker; Japanese typically uses 次に."
+    },
+    {
+      "id": 98118,
+      "piece": "然后",
+      "from": "ja",
+      "to": "zh",
+      "reason": "High-confidence Chinese connective; Japanese typically uses その後."
+    },
+    {
+      "id": 97317,
+      "piece": "但是",
+      "from": "ja",
+      "to": "zh",
+      "reason": "High-confidence Chinese connective; Japanese typically uses しかし."
+    },
+    {
+      "id": 97483,
+      "piece": "所以",
+      "from": "ja",
+      "to": "zh",
+      "reason": "High-confidence Chinese connective; Japanese typically uses そのため."
+    },
+    {
+      "id": 69867,
+      "piece": " Shake",
+      "from": "other",
+      "to": "en",
+      "reason": "Space-prefixed capitalized piece escaped the pinned lowercase English regex."
+    },
+    {
+      "id": 21496,
+      "piece": " protecting",
+      "from": "other",
+      "to": "en",
+      "reason": "Space-prefixed English piece escaped the pinned lowercase English regex."
+    },
+    {
+      "id": 1669,
+      "piece": " found",
+      "from": "other",
+      "to": "en",
+      "reason": "Space-prefixed English piece in the reported Japanese progress leak."
+    }
+  ],
+  "preserve": [
+    { "id": 2348, "piece": "source", "reason": "Technical term requested in the baseline prompt." },
+    { "id": 2099, "piece": " image", "reason": "Container term requested in the baseline prompt." },
+    { "id": 1870, "piece": " build", "reason": "Technical term requested in the baseline prompt." },
+    { "id": 14289, "piece": " clone", "reason": "Git operation term; keep distinct from Chinese 克隆." },
+    { "id": 14664, "piece": "found", "reason": "Bare English form is already covered by the pinned lowercase rule." },
+    { "id": 83024, "piece": "entail", "reason": "English label component in the preserved JNLI control." },
+    { "id": 468, "piece": "ment", "reason": "English label component in the preserved JNLI control." },
+    { "id": 20002, "piece": " neutral", "reason": "English label in the preserved JNLI control." },
+    { "id": 48086, "piece": " contradiction", "reason": "English label in the preserved JNLI control." }
+  ]
+}
