@@ -115,7 +115,7 @@ def main() -> int:
             writer.add_key_value(key, value, GGUFValueType.ARRAY, field.types[-1])
         else:
             writer.add_key_value(key, value, field.types[0])
-    writer.add_string("strata.langfix.patch", "qwen4-cjk-and-context-v3")
+    writer.add_string("strata.langfix.patch", "qwen4-cjk-and-context-v4")
     writer.add_tensor(
         "output.weight",
         raw,
@@ -163,7 +163,7 @@ def main() -> int:
     print(f"bytes={a.out.stat().st_size}")
     print(f"patched_rows={len(changed)}; untouched_rows={248320 - len(changed)}")
     print("patched=" + ", ".join(f"{i}:{fixture['overrides'][n]['piece']}" for n, i in enumerate(changed)))
-    print("metadata=strata.langfix.patch=qwen4-cjk-and-context-v3")
+    print("metadata=strata.langfix.patch=qwen4-cjk-and-context-v4")
     return 0
 
 

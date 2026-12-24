@@ -132,6 +132,13 @@
       "from": "other",
       "to": "en",
       "reason": "Hyphen-prefixed English piece in a Japanese agent progress report escaped the lowercase matcher."
+    },
+    {
+      "id": 4936,
+      "piece": " progress",
+      "from": "other",
+      "to": "en",
+      "reason": "Space-prefixed English progress token appeared inside a Japanese agent status and escaped the lowercase matcher."
     }
   ],
   "preserve": [
@@ -140,6 +147,7 @@
     { "id": 1870, "piece": " build", "reason": "Technical term requested in the baseline prompt." },
     { "id": 14289, "piece": " clone", "reason": "Git operation term; keep distinct from Chinese 克隆." },
     { "id": 14664, "piece": "found", "reason": "Bare English form is already covered by the pinned lowercase rule." },
+    { "id": 13954, "piece": "progress", "reason": "Bare English form is already covered by the pinned lowercase rule." },
     { "id": 83024, "piece": "entail", "reason": "English label component in the preserved JNLI control." },
     { "id": 468, "piece": "ment", "reason": "English label component in the preserved JNLI control." },
     { "id": 20002, "piece": " neutral", "reason": "English label in the preserved JNLI control." },

@@ -16,18 +16,20 @@ The included small source assets are from that same revision:
 
 The fixture list records token IDs returned by the live Qwen4 tokenizer and
 their original language labels. It relabels 14 high-confidence Chinese
-multi-character or simplified-character rows and four exact English pieces
-that escaped the published lowercase matcher (` Shake`, ` protecting`, and
-` found`). It leaves the normal technical pieces `source`, ` image`, ` build`
-and ` clone`, the bare English `found` row, and the English JNLI labels out of
-the patch list. A `clone` command in English is therefore distinct from
-Chinese `克隆`.
+multi-character or simplified-character rows and five exact English pieces
+that escaped the published lowercase matcher (` Shake`, ` protecting`,
+` found`, `-progress`, and ` progress`). It leaves the normal technical pieces
+`source`, ` image`, ` build` and ` clone`, the bare English `found` and
+`progress` rows, and the English JNLI labels out of the patch list. A `clone`
+command in English is therefore distinct from Chinese `克隆`.
 
-The final additions were prompted by exact forms seen in short agent-status
+The v4 additions were prompted by exact forms seen in short agent-status
 comparisons: `初步` (ID 108764; Japanese `初歩` uses different tokens) and
-`-progress` (ID 51501; the bare `progress` token is left unchanged). The
-active generated artifact is `head-langfix-v4.gguf`; its SHA-256 is recorded
-in the service README.
+`-progress` (ID 51501; the bare `progress` token is left unchanged). The v4
+output then chose the distinct leading-space token ` progress` (ID 4936), so
+v5 adds that exact row while preserving the bare English token. The active
+candidate is `head-langfix-v5.gguf`; its SHA-256 is recorded in the service
+README.
 
 For a Chinese override, the script applies the same published coefficient,
 `-45 * (u_ja + u_ko)`. For an English override it applies the published
@@ -37,7 +39,7 @@ shape, or quantization type differs. It then checks that each selected row
 changed and every other `output.weight` row is byte-identical to the base.
 This incremental method avoids a 35B model download and a full-head rebuild.
 
-The generated GGUF adds `strata.langfix.patch=qwen4-cjk-and-context-v3` in its
+The generated GGUF adds `strata.langfix.patch=qwen4-cjk-and-context-v4` in its
 header. That changes the head's size and the first MiB sampled by Strata's
 session-model fingerprint, so old KV checkpoints cannot be adopted under the
 corrected head. Model weights and the DFlash2 draft remain otherwise
@@ -55,7 +57,7 @@ PYTHONPATH=/path/to/Strata/engine/third_party/strata-gguf-py \
   --base-head /path/to/head-langfix.gguf \
   --u3 assets/U3.npy \
   --tokenlang assets/tokenlang.npy \
-  --out /path/to/head-langfix-v4.gguf
+  --out /path/to/head-langfix-v5.gguf
 ```
 
 The source repository is Apache-2.0. The base-head revision, both small asset
