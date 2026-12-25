@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out homelab config
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check out pinned C2-Lite source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Makdok/strata-c2-lite
           ref: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
