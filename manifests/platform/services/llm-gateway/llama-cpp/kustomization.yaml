@@ -14,6 +14,9 @@ resources:
   - service.yaml
   - networkpolicy.yaml
 configMapGenerator:
-  - name: strata-spill-metrics
+  - name: c2-lite-run-config
     files:
-      - spill-metrics.py
+      - run.json=strata-c2-lite/run.json
+  - name: c2-lite-tokenizer-tools
+    files:
+      - tokenizer_from_gguf.py=strata-c2-lite/tokenizer_from_gguf.py
