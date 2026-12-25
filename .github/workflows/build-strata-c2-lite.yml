@@ -41,12 +41,22 @@ jobs:
         run: |
           set -euo pipefail
           patch=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
-          expected=$(sed -n 's/^dockerfile_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
+          expected=$(sed -n 's/^integration_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
           echo "$expected  $patch" | sha256sum -c -
           git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
           git -C .strata-c2-lite-src diff --check
           grep -q 'STRATA_BUILD_NEMOCHONK=\$BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
           grep -q 'BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
+
+      - name: Test cgroup memory accounting
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror \
+            -I .strata-c2-lite-src/engine/src/nemochonk/ncx \
+            manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/cgroup-memory-test.cpp \
+            -o /tmp/cgroup-memory-test
+          /tmp/cgroup-memory-test
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3

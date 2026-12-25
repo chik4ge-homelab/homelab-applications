@@ -1,3 +1,92 @@
+diff --git a/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp b/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp
+new file mode 100644
+index 000000000..8a36c890a
+--- /dev/null
++++ b/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp
+@@ -0,0 +1,35 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace ncx {
++
++// memory.stat's `file` includes shmem. Shmem is not ordinary reclaimable file
++// cache, so do not count it as free RAM. `inactive_file` overlaps with file
++// cache; use it only when the file/shmem pair is unavailable, never add it to
++// file - shmem.
++struct CgroupMemoryStat {
++    uint64_t file_bytes = 0;
++    uint64_t shmem_bytes = 0;
++    uint64_t inactive_file_bytes = 0;
++    bool has_file = false;
++    bool has_shmem = false;
++    bool has_inactive_file = false;
++};
++
++inline uint64_t cgroup_reclaimable_file_bytes(const CgroupMemoryStat& stat) noexcept {
++    if (stat.has_file && stat.has_shmem)
++        return stat.file_bytes > stat.shmem_bytes ? stat.file_bytes - stat.shmem_bytes : 0;
++    if (stat.has_inactive_file) return stat.inactive_file_bytes;
++    return 0;
++}
++
++inline uint64_t cgroup_available_bytes(uint64_t limit_bytes, uint64_t current_bytes,
++                                       const CgroupMemoryStat& stat) noexcept {
++    const uint64_t reclaimable = std::min(current_bytes, cgroup_reclaimable_file_bytes(stat));
++    const uint64_t effective_used = current_bytes - reclaimable;
++    return limit_bytes > effective_used ? limit_bytes - effective_used : 0;
++}
++
++}  // namespace ncx
+diff --git a/engine/src/nemochonk/ncx/ncx_main.cu b/engine/src/nemochonk/ncx/ncx_main.cu
+index 9a5012d5e..436e8a216 100644
+--- a/engine/src/nemochonk/ncx/ncx_main.cu
++++ b/engine/src/nemochonk/ncx/ncx_main.cu
+@@ -12,6 +12,7 @@
+ //   ncx dumptaps --model PACK --ids ... --taps DIR    streams after every block (first 24 tokens), float32
+ #include "nc_kernels.cuh"
+ #include "ncx_arch.hpp"
++#include "ncx_cgroup_memory.hpp"
+ #include "ncx_cpu_expert.hpp"
+ #include "ncx_kernels.hpp"
+ #include "ncx_c2_experts_pp.hpp"
+@@ -174,23 +175,28 @@ static double ncx_host_avail_bytes() {
+     const bool cg_v2 = read_u64("/sys/fs/cgroup/memory.max", lim) && read_u64("/sys/fs/cgroup/memory.current", cur);
+     const bool cg_v1 = !cg_v2 && read_u64("/sys/fs/cgroup/memory/memory.limit_in_bytes", lim) && read_u64("/sys/fs/cgroup/memory/memory.usage_in_bytes", cur);
+     if ((cg_v2 || cg_v1) && lim > 0 && lim < (1ull << 60)) {
+-        // Reclaimable file page cache inside the cgroup can be evicted; subtract only anonymous usage when available.
+-        uint64_t reclaimable = 0;
++        // `file` includes shmem; subtract only non-shmem file cache. `inactive_file` overlaps with that cache and is a fallback, not an extra pool.
++        ncx::CgroupMemoryStat stat;
+         {
+             std::ifstream st(cg_v2 ? "/sys/fs/cgroup/memory.stat" : "/sys/fs/cgroup/memory/memory.stat");
+             std::string k;
+             uint64_t v = 0;
+             while (st >> k >> v) {
+                 if (cg_v2) {
+-                    if (k == "inactive_file" || k == "file") reclaimable = std::max(reclaimable, v);
++                    if (k == "file") { stat.file_bytes = v; stat.has_file = true; }
++                    else if (k == "shmem") { stat.shmem_bytes = v; stat.has_shmem = true; }
++                    else if (k == "inactive_file") { stat.inactive_file_bytes = v; stat.has_inactive_file = true; }
+                 } else {
+-                    if (k == "total_cache" || k == "cache" || k == "total_inactive_file" || k == "inactive_file")
+-                        reclaimable = std::max(reclaimable, v);
++                    if (k == "total_cache") { stat.file_bytes = v; stat.has_file = true; }
++                    else if (k == "cache" && !stat.has_file) { stat.file_bytes = v; stat.has_file = true; }
++                    else if (k == "total_shmem") { stat.shmem_bytes = v; stat.has_shmem = true; }
++                    else if (k == "shmem" && !stat.has_shmem) { stat.shmem_bytes = v; stat.has_shmem = true; }
++                    else if (k == "total_inactive_file") { stat.inactive_file_bytes = v; stat.has_inactive_file = true; }
++                    else if (k == "inactive_file" && !stat.has_inactive_file) { stat.inactive_file_bytes = v; stat.has_inactive_file = true; }
+                 }
+             }
+         }
+-        const uint64_t eff_used = cur > reclaimable ? cur - reclaimable : 0;
+-        const double cg_avail = lim > eff_used ? (double)(lim - eff_used) : 0.0;
++        const double cg_avail = (double)ncx::cgroup_available_bytes(lim, cur, stat);
+         if (avail <= 0.0 || cg_avail < avail) avail = cg_avail;
+     }
+     return avail;
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
 index 1e4df57b8..fe242c409 100644
 --- a/tools/docker/Dockerfile.src
