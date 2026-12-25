@@ -35,6 +35,7 @@
     "NCX_PP_FRAC": "0.92",
     "NCX_PP_LM_FRAC": "0.92",
     "NCX_SPEC_SAMPLED": "1",
-    "NCX_KV_MARGIN_MIB": "256"
+    "NCX_KV_MARGIN_MIB": "256",
+    "NCX_CPU_EXPERTS": "10"
   }
 }
