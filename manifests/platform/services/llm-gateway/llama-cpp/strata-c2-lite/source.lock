@@ -3,6 +3,7 @@ source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
 upstream_base_commit: b931c30634583e5db46bb8ef95433b13d588c249
 target_platform: linux-x86_64
 cuda_architecture: sm_86
+dockerfile_patch_sha256: aabd8428794ba4babe2991068a34f4673b3fa07d289db80c3e9be466e38eef11
 
 model_repo: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF
 model_revision: 404325edc4cde88e6bc81147ac2d05f96462583d

@@ -7,6 +7,7 @@ on:
       - c2-lite-sm86-build
     paths:
       - .github/workflows/build-strata-c2-lite.yml
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
 
 permissions:
@@ -35,6 +36,18 @@ jobs:
           test "$(git -C .strata-c2-lite-src rev-parse HEAD)" = 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
           grep -Fx 'source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
 
+      - name: Apply pinned Linux C2-Lite build integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
+          expected=$(sed -n 's/^dockerfile_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
+          echo "$expected  $patch" | sha256sum -c -
+          git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
+          git -C .strata-c2-lite-src diff --check
+          grep -q 'STRATA_BUILD_NEMOCHONK=\$BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
+          grep -q 'BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -59,6 +72,8 @@ jobs:
             BUILD_INKLING=0
             BUILD_VISION=0
             BUILD_LING32=0
+            BUILD_NEMOCHONK=1
+            BUILD_JOBS=2
           cache-from: type=gha,scope=strata-c2-lite-sm86
           cache-to: type=gha,mode=max,scope=strata-c2-lite-sm86
           provenance: true
