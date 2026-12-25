@@ -1,0 +1,16 @@
+source_repo: https://github.com/Makdok/strata-c2-lite
+source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
+upstream_base_commit: b931c30634583e5db46bb8ef95433b13d588c249
+target_platform: linux-x86_64
+cuda_architecture: sm_86
+
+model_repo: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF
+model_revision: 404325edc4cde88e6bc81147ac2d05f96462583d
+model_file: Contour-C2-Lite-95B-A7B-MTP.gguf
+model_size_bytes: 29397340000
+model_sha256: b78eb872bc4002e8dbefcbc2ea44519dfe0117192266f721372f0139f30cc3eb
+model_license: Mistral 5 Ecosystem Open-Weight License
+model_license_file: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF/blob/404325edc4cde88e6bc81147ac2d05f96462583d/LICENSE.md
+
+# The source README says Linux has not been tested. The sm_86 build below is a
+# candidate build only; it does not change the live Qwen deployment.
