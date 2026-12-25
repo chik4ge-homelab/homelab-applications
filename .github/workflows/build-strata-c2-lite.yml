@@ -49,7 +49,7 @@ jobs:
           grep -q 'BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
