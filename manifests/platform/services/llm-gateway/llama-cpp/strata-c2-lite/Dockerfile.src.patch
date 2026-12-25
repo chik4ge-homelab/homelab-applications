@@ -1,5 +1,5 @@
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
-index 1e4df57b8..0fcda817d 100644
+index 1e4df57b8..fe242c409 100644
 --- a/tools/docker/Dockerfile.src
 +++ b/tools/docker/Dockerfile.src
 @@ -42,6 +42,8 @@ ARG BUILD_HY4=1
@@ -36,9 +36,9 @@ index 1e4df57b8..0fcda817d 100644
 +    mkdir -p /stage /engine /shapes /stage-nemochonk; \
      cp build/strata /stage/; \
 +    if [ "$BUILD_NEMOCHONK" = "1" ]; then \
-+      test -x build/nemochonk/strata-nemochonk; \
-+      cp build/nemochonk/strata-nemochonk /stage-nemochonk/; \
-+      python3 tools/packaging/collect_libs.py --binary build/nemochonk/strata-nemochonk --search /usr/local/cuda/lib64 --out /stage-nemochonk --also 'libcublasLt.so*'; \
++      test -x build/nemochonk/ncx; \
++      cp build/nemochonk/ncx /stage-nemochonk/strata-nemochonk; \
++      python3 tools/packaging/collect_libs.py --binary build/nemochonk/ncx --search /usr/local/cuda/lib64 --out /stage-nemochonk --also 'libcublasLt.so*'; \
 +    fi; \
      [ -f build/libstrata_kq.so ] && cp build/libstrata_kq.so /stage/ || true; \
      [ -f build-vision/bin/strata-vision ] && cp build-vision/bin/strata-vision /stage/ || true; \
