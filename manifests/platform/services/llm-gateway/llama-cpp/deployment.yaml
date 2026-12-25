@@ -32,91 +32,53 @@ spec:
           operator: Equal
           value: "true"
           effect: PreferNoSchedule
-      initContainers:
-        - name: verify-c2-lite-model
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:7c36258786e45e379fec99d6b861ea0aead16cb17ccec39988a8f925e5707019
-          imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              set -eu
-              model=/data/Strata-data/models/c2-lite/Contour-C2-Lite-95B-A7B-MTP.gguf
-              test "$(stat -c %s "$model")" = 29397340000
-              echo 'b78eb872bc4002e8dbefcbc2ea44519dfe0117192266f721372f0139f30cc3eb  '"$model" | sha256sum -c -
-              tokenizer=/data/Strata-data/models/c2-lite/tokenizer
-              if [ -s "$tokenizer/tokenizer.json" ] && [ -s "$tokenizer/chat_template.jinja" ]; then
-                exit 0
-              fi
-              tmp="${tokenizer}.tmp"
-              rm -rf "$tmp"
-              /opt/strata/terminal/python/bin/python3 -X utf8 -I -B /opt/c2-lite-tools/tokenizer_from_gguf.py "$model" "$tmp"
-              if [ -e "$tokenizer" ]; then
-                echo 'Existing incomplete C2-Lite tokenizer directory; refusing to replace it.' >&2
-                exit 1
-              fi
-              mv "$tmp" "$tokenizer"
-          resources:
-            requests:
-              cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: "1"
-              memory: 1Gi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            seccompProfile:
-              type: RuntimeDefault
-          volumeMounts:
-            - name: qwen-data
-              mountPath: /data
-            - name: c2-lite-tokenizer-tools
-              mountPath: /opt/c2-lite-tools
-              readOnly: true
       containers:
-        - name: strata-c2-lite
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:7c36258786e45e379fec99d6b861ea0aead16cb17ccec39988a8f925e5707019
+        - name: strata-qwen4
+          image: ghcr.io/chik4ge-homelab/strata-qwen4:915cd60aa1347169faee3bf27ed35e016aea7017
           imagePullPolicy: IfNotPresent
-          command:
-            - /opt/strata/terminal/python/bin/python3
-          args:
-            - -X
-            - utf8
-            - -I
-            - -B
-            - /opt/strata/terminal/serve/server.py
-            - --engine
-            - strata
-            - --config
-            - /etc/c2-lite/run.json
-            - --host
-            - 0.0.0.0
-            - --port
-            - "8000"
-            - --strict-model
-            - --offline
           env:
+            - name: FAMILY
+              value: qwen4-35b-a3b
+            - name: MODEL
+              value: GSQ-RCO-IQ3_XXS
+            - name: MODEL_PATH
+              value: /data/Strata-data/models/qwen4-35b-a3b
+            - name: CONTEXT
+              value: 256k
+            - name: PARALLEL
+              value: "2"
+            - name: KV
+              value: int8
+            - name: VISION
+              value: cpu
+            - name: DRAFTING
+              value: dflash2
+            - name: DRAFT_VOCAB
+              value: cjk
+            - name: TUNE
+              value: skip
+            - name: PRESET
+              value: homelab-qwen4-runtime
+            - name: PORT
+              value: "8000"
             - name: API_KEY
               valueFrom:
                 secretKeyRef:
                   name: llm-gateway-api-key
                   key: api-key
-            - name: STRATA_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: llm-gateway-api-key
-                  key: api-key
+            - name: STRATA_SET
+              value: >-
+                prefill=auto expert-cache=auto vram-reserve-mib=512 ple-io=direct pool-workers=5
+                conversation-cache-mib=4096 conversation-cache-slots=2
+                conversation-spill-persist=on conversation-spill-idle-s=20
+                conversation-spill-mib=16384
+                native-head-gguf=/data/Strata-data/models/qwen4-35b-a3b/head-langfix-v5.gguf
           ports:
             - name: llama-http
               containerPort: 8000
           volumeMounts:
             - name: qwen-data
               mountPath: /data
-            - name: c2-lite-run
-              mountPath: /etc/c2-lite/run.json
-              subPath: run.json
-              readOnly: true
           resources:
             requests:
               cpu: "2"
@@ -152,13 +114,43 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 6
+        - name: spill-metrics
+          image: ghcr.io/chik4ge-homelab/strata-qwen4:915cd60aa1347169faee3bf27ed35e016aea7017
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/strata/terminal/python/bin/python3
+            - /metrics/spill-metrics.py
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          ports:
+            - name: spill-metrics
+              containerPort: 9109
+          volumeMounts:
+            - name: qwen-data
+              mountPath: /data
+              readOnly: true
+            - name: spill-metrics-script
+              mountPath: /metrics
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
       volumes:
         - name: qwen-data
           persistentVolumeClaim:
             claimName: qwen4-strata-online-cache
-        - name: c2-lite-run
+        - name: spill-metrics-script
           configMap:
-            name: c2-lite-run-config
-        - name: c2-lite-tokenizer-tools
-          configMap:
-            name: c2-lite-tokenizer-tools
+            name: strata-spill-metrics
+            defaultMode: 0444
