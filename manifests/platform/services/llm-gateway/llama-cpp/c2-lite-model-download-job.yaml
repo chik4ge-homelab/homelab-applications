@@ -1,0 +1,100 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c2-lite-model-download-v2
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 7200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: llm-gateway
+        app.kubernetes.io/component: c2-lite-model-download
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        runAsNonRoot: false
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      containers:
+        - name: download
+          image: curlimages/curl:8.12.1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              set -eu
+              root=/data/Strata-data/models/c2-lite
+              mkdir -p "$root"
+              fetch() {
+                target="$1"
+                url="$2"
+                expected_size="$3"
+                expected_sha="$4"
+                if [ -f "$target" ]; then
+                  test "$(stat -c %s "$target")" = "$expected_size"
+                  echo "$expected_sha  $target" | sha256sum -c -
+                  return
+                fi
+                partial="${target}.partial"
+                if [ -f "$partial" ]; then
+                  partial_size="$(stat -c %s "$partial")"
+                  if [ "$partial_size" -ge "$expected_size" ]; then
+                    if [ "$partial_size" = "$expected_size" ] && echo "$expected_sha  $partial" | sha256sum -c - >/dev/null 2>&1; then
+                      mv "$partial" "$target"
+                      return
+                    fi
+                    rm -f "$partial"
+                  fi
+                fi
+                if [ -f "$partial" ]; then
+                  curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 --continue-at - --output "$partial" "$url"
+                else
+                  curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 --output "$partial" "$url"
+                fi
+                if [ "$(stat -c %s "$partial")" != "$expected_size" ]; then
+                  rm -f "$partial"
+                  exit 1
+                fi
+                if ! echo "$expected_sha  $partial" | sha256sum -c -; then
+                  rm -f "$partial"
+                  exit 1
+                fi
+                mv "$partial" "$target"
+              }
+              fetch "$root/Contour-C2-Lite-95B-A7B-MTP.gguf" \
+                "https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF/resolve/404325edc4cde88e6bc81147ac2d05f96462583d/Contour-C2-Lite-95B-A7B-MTP.gguf" \
+                29397340000 b78eb872bc4002e8dbefcbc2ea44519dfe0117192266f721372f0139f30cc3eb
+              fetch "$root/experts.profile" \
+                "https://raw.githubusercontent.com/Makdok/strata-c2-lite/77e9195b9e97b997fec0693a8ef51cb1fdebe6f5/c2-lite/experts.profile" \
+                59404 9b7f82766c91de146e8b2a69dcfad8607d48462589679f4a71be308eb67920b4
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: model-data
+              mountPath: /data
+      volumes:
+        - name: model-data
+          persistentVolumeClaim:
+            claimName: qwen4-strata-online-cache
