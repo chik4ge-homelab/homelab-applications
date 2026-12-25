@@ -59,7 +59,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build and publish CUDA SM86 image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .strata-c2-lite-src
           file: .strata-c2-lite-src/tools/docker/Dockerfile.src
