@@ -1,0 +1,39 @@
+{
+  "arch": "nemochonk",
+  "family": "nemochonk",
+  "backend": "cuda",
+  "exe": "/opt/strata/nemochonk/strata-nemochonk",
+  "cwd": "/opt/strata/nemochonk",
+  "log": "/tmp/strata-nemochonk-engine.log",
+  "model": "/data/Strata-data/models/c2-lite/Contour-C2-Lite-95B-A7B-MTP.gguf",
+  "tokenizer": "/data/Strata-data/models/c2-lite/tokenizer",
+  "host": "0.0.0.0",
+  "port": 8000,
+  "ctx": 16384,
+  "max_ctx": 16384,
+  "max_tokens": 1024,
+  "parallel": 1,
+  "model_name": "c2-lite",
+  "aliases": ["qwen4-35b-a3b-gsq-rco-iq3_xxs"],
+  "mtp": true,
+  "reasoning_effort": "high",
+  "args": [
+    "--model", "/data/Strata-data/models/c2-lite/Contour-C2-Lite-95B-A7B-MTP.gguf",
+    "--ctx", "16384", "--max-ctx", "16384",
+    "--kv", "bf16", "--tmax", "64",
+    "--spec", "1", "--dmtp5", "gguf",
+    "--vram-reserve-mib", "1024"
+  ],
+  "env": {
+    "NCX_PROFILE": "/data/Strata-data/models/c2-lite/experts.profile",
+    "NCX_CPU_ISA": "avx2",
+    "NCX_RAM_KEEP_GIB": "3",
+    "NCX_SCRATCH_MAX": "16",
+    "NCX_PP_STAGE": "128,512",
+    "NCX_PP_LM_MAX": "32768",
+    "NCX_PP_FRAC": "0.92",
+    "NCX_PP_LM_FRAC": "0.92",
+    "NCX_SPEC_SAMPLED": "1",
+    "NCX_KV_MARGIN_MIB": "256"
+  }
+}
