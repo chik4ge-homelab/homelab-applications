@@ -1,0 +1,23 @@
+source_repo: https://github.com/Makdok/strata-c2-lite
+source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
+source_upstream_base: b931c30634583e5db46bb8ef95433b13d588c249
+target_platform: linux-x86_64
+cuda_architecture: sm_86
+image_commit: 5fc9af748c8e67eb464bf73d8a2218ba95401daf
+image_digest: sha256:16836bf9a7954601184140f5004b451fd28f256703263af399fcb2d664413509
+dockerfile_patch_sha256: 6ac0be85ff6a1101611c81cb8b063b8f59985b7773f74cc6d7a726140e8d2bb6
+
+model_repo: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF
+model_revision: 404325edc4cde88e6bc81147ac2d05f96462583d
+model_file: Contour-C2-Lite-95B-A7B-MTP.gguf
+model_size_bytes: 29397340000
+model_sha256: b78eb872bc4002e8dbefcbc2ea44519dfe0117192266f721372f0139f30cc3eb
+model_license: Mistral 5 Ecosystem Open-Weight License
+model_license_file: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF/blob/404325edc4cde88e6bc81147ac2d05f96462583d/LICENSE.md
+
+expert_profile_path: c2-lite/experts.profile
+expert_profile_size_bytes: 59404
+expert_profile_sha256: 9b7f82766c91de146e8b2a69dcfad8607d48462589679f4a71be308eb67920b4
+tokenizer_script_path: c2-lite/tokenizer_from_gguf.py
+tokenizer_script_upstream_sha256: 47e4e759f8d70366f097ec95a812d16b64d3881c8052d576ffa5d9f33bd051eb
+tokenizer_script_runtime_sha256: 8f467113a07014088b9683914d8b6f46b16bd62a56a9693561678276e892bdd2

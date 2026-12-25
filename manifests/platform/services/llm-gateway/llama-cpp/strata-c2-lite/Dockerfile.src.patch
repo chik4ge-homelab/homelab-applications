@@ -1,0 +1,67 @@
+diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
+index 1e4df57b8..fe242c409 100644
+--- a/tools/docker/Dockerfile.src
++++ b/tools/docker/Dockerfile.src
+@@ -42,6 +42,8 @@ ARG BUILD_HY4=1
+ ARG BUILD_INKLING=1
+ # Ling-3.2-Air (strata-ling32): off until it is released; it is built for the architectures of CUDA_ARCHITECTURES that are 75 or newer (Turing runs the SIMT kernels; the tensor-core paths are sm_80+)
+ ARG BUILD_LING32=0
++ARG BUILD_NEMOCHONK=0
++ARG BUILD_JOBS=0
+ ARG ENGINE_VERSION=
+ RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
+ # ggml comes from the vendored engine/third_party/strata-ggml; strata-vision is Strata's own reader (terminal/tools/vision/own): nothing is downloaded
+@@ -55,21 +57,29 @@ RUN set -e; \
+     /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+         -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
+         -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
++        -DSTRATA_BUILD_NEMOCHONK=$BUILD_NEMOCHONK \
+         -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+     . tools/packaging/engine_targets.sh; targets=$(engine_targets /venv/bin/cmake build); \
+     [ "$BUILD_HY4" = "1" ] && targets="$targets strata-hy4" || true; \
+     [ "$BUILD_INKLING" = "1" ] && targets="$targets strata-inkling" || true; \
+     [ "$BUILD_LING32" = "1" ] && targets="$targets strata-ling32" || true; \
+-    /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
++    [ "$BUILD_NEMOCHONK" = "1" ] && targets="$targets ncx" || true; \
++    jobs="$BUILD_JOBS"; [ "$jobs" -gt 0 ] || jobs="$(nproc)"; \
++    /venv/bin/cmake --build build --target $targets -j "$jobs"; \
+     if [ "$BUILD_VISION" = "1" ]; then \
+       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
+           -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+       /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
+     fi
+ RUN set -e; \
+-    mkdir -p /stage /engine /shapes; \
++    mkdir -p /stage /engine /shapes /stage-nemochonk; \
+     cp build/strata /stage/; \
++    if [ "$BUILD_NEMOCHONK" = "1" ]; then \
++      test -x build/nemochonk/ncx; \
++      cp build/nemochonk/ncx /stage-nemochonk/strata-nemochonk; \
++      python3 tools/packaging/collect_libs.py --binary build/nemochonk/ncx --search /usr/local/cuda/lib64 --out /stage-nemochonk --also 'libcublasLt.so*'; \
++    fi; \
+     [ -f build/libstrata_kq.so ] && cp build/libstrata_kq.so /stage/ || true; \
+     [ -f build-vision/bin/strata-vision ] && cp build-vision/bin/strata-vision /stage/ || true; \
+     ver="${ENGINE_VERSION:-$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)}"; \
+@@ -149,6 +159,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certifi
+ COPY --from=terminal /opt/strata/terminal /opt/strata/terminal
+ COPY --from=engine-build /engine/ /opt/strata/components/engine/
+ COPY --from=engine-build /shapes/ /opt/strata/components/shapes/
++COPY --from=engine-build /stage-nemochonk/ /opt/strata/nemochonk/
+ COPY tools/docker/entrypoint.sh tools/docker/healthcheck.sh /opt/strata/
+ COPY tools/docker/strata-wrapper.sh /usr/local/bin/strata
+ RUN chmod 0755 /opt/strata/entrypoint.sh /opt/strata/healthcheck.sh /usr/local/bin/strata
+@@ -161,7 +172,12 @@ RUN set -e; \
+              done | sort -u); \
+       if [ -n "$miss" ]; then echo "MISSING LIBRARIES in $d"; echo "$miss"; exit 1; fi; \
+       echo "libraries of $d resolve inside this image"; \
+-    done
++    done; \
++    if [ -x /opt/strata/nemochonk/strata-nemochonk ]; then \
++      miss=$(LD_LIBRARY_PATH=/opt/strata/nemochonk ldd /opt/strata/nemochonk/strata-nemochonk 2>/dev/null | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libnvcuvid' || true); \
++      if [ -n "$miss" ]; then echo "MISSING NemoChonk LIBRARIES"; echo "$miss"; exit 1; fi; \
++      /opt/strata/nemochonk/strata-nemochonk --version; \
++    fi
+ ENV STRATA_COMPONENTS_DIR=/opt/strata/components STRATA_INSTALL_DIR=/data/install XDG_STATE_HOME=/data/state \
+     XDG_CONFIG_HOME=/data/config HOME=/data/home PORT=8080 LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 STRATA_IN_DOCKER=1 \
+     NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
