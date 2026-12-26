@@ -80,7 +80,7 @@ spec:
                   readOnly: true
           containers:
             - name: sd-server
-              image: ghcr.io/leejet/stable-diffusion.cpp:master-cuda@sha256:5c679660e9c0578c034c6b6157ad641e577eb61d482b25a51dfc38fb8d641819
+              image: ghcr.io/leejet/stable-diffusion.cpp:master-cuda@sha256:eedb2e758cf46350340180f414c1f0bcbc45556b8e4c1eebeac6f12a2bebef2c
               imagePullPolicy: IfNotPresent
               command:
                 - /sd-server
