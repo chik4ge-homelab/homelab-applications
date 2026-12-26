@@ -35,6 +35,15 @@ static SavedConversation image_meta(std::initializer_list<int32_t> ids, uint64_t
     return m;
 }
 
+static SavedConversation with_checkpoint(std::initializer_list<int32_t> ids,
+                                         std::initializer_list<int32_t> checkpoint_ids) {
+    auto m = meta_for(ids);
+    auto checkpoint = m.live;
+    checkpoint.ids.assign(checkpoint_ids);
+    m.checkpoints.assign(1, std::move(checkpoint));
+    return m;
+}
+
 static std::vector<SessionKvSource> source_for(size_t bytes, uint8_t marker) {
     auto data = std::make_shared<std::vector<uint8_t>>(bytes, marker);
     SessionKvSource s;
@@ -92,6 +101,19 @@ int main() {
         for (const auto& item : std::filesystem::directory_iterator(spill.dir()))
             if (item.path().extension() == ".session") ++files;
         check(files == 2, "one complete file per retained logical conversation");
+    }
+    {
+        const auto rewrite_root = root / "rewrite-tail-test";
+        ConversationSpill spill;
+        check(spill.open(rewrite_root, 32u << 20, error, nullptr, &id), "open rewritten-tail spill tier");
+        check(write(spill, with_checkpoint({1,2,3,4,5,6,7,8,9,10}, {1,2,3,4,5,6,7,8}), 64, 0x35, id, error),
+              "write snapshot with a stable prompt checkpoint");
+        check(write(spill, with_checkpoint({1,2,3,4,5,6,7,8,90,91,92}, {1,2,3,4,5,6,7,8}), 64, 0x36, id, error),
+              "replace re-rendered assistant tail on exact checkpoint lineage");
+        check(spill.size() == 1, "re-rendered append atomically replaces the previous file");
+        check(write(spill, with_checkpoint({1,2,3,4,5,60,61,62}, {1,2,3,4,5}), 64, 0x37, id, error),
+              "write a branch that diverges before the saved checkpoint");
+        check(spill.size() == 2, "divergent branch keeps the prior file and creates a new one");
     }
     {
         const auto cap_root = root / "cap-test";

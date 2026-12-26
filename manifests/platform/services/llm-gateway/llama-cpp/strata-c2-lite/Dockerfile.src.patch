@@ -14,10 +14,10 @@ index f4829701a..0259514fc 100644
  
  struct ConversationCheckpoint {
 diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
-index 422cf59c2..9f2935f47 100644
+index 422cf59c2..7f77af128 100644
 --- a/engine/include/strata/core/conversation_spill.hpp
 +++ b/engine/include/strata/core/conversation_spill.hpp
-@@ -434,6 +434,85 @@ public:
+@@ -434,6 +434,94 @@ public:
          return true;
      }
  
@@ -78,8 +78,17 @@ index 422cf59c2..9f2935f47 100644
 +        if (!ok) return false;
 +        e.used = ++tick_;
 +        auto exact_prefix_lineage = [&](const Entry& old) {
++            if (old.peer || old.cvec != meta.cvec) return false;
++#ifdef STRATA_WITH_LOOP
++            if (old.loop_key != meta.loop_key) return false;
++#endif
++            // API clients can re-render a generated assistant tail when sending the next turn.  The token
++            // stream may then differ in a small suffix even though the request carries an exact saved
++            // checkpoint.  Use the same bounded, checkpoint-backed rule as the RAM tier; a divergent
++            // earlier prefix still remains a separate file.
++            if (conversation_rewritten_tail_held(old, meta.live.ids, meta.live.imgs, meta.checkpoints)) return true;
 +            const size_t n = old.live.ids.size();
-+            if (old.peer || old.cvec != meta.cvec || n == 0 || n > meta.live.ids.size() ||
++            if (n == 0 || n > meta.live.ids.size() ||
 +                !std::equal(old.live.ids.begin(), old.live.ids.end(), meta.live.ids.begin()) ||
 +                old.live.imgs.size() > meta.live.imgs.size()) return false;
 +            for (size_t i = 0; i < old.live.imgs.size(); ++i)
@@ -269,7 +278,7 @@ index 9a5012d5e..6d95f4a38 100644
      if (cmd == "image") {
          // image --vision VPACK [--vision-mode auto|gpu|cpu] --image PATH --ids-file F (prompt ids with the [IMG]=10 placeholders) --gen N
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
-index 2abdac2eb..9325034ad 100644
+index 2abdac2eb..70108fb4c 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
 @@ -282,6 +282,168 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
@@ -529,7 +538,7 @@ index 2abdac2eb..9325034ad 100644
 +                    }
 +                    return true;
 +                };
-+                std::fprintf(stderr, "[ncx] disk-conv: persistent cache ready; adopted=%zu files=%zu used=%.1f/%.0f MiB min-free=%d MiB dir=%s\n",
++                std::fprintf(stderr, "[ncx] disk-conv: persistent cache ready; adopted=%zu files=%zu used=%.1f/%d MiB min-free=%d MiB dir=%s\n",
 +                             disk_adopted, disk_spill.size(), disk_spill.bytes() / 1048576.0, spill_mib,
 +                             spill_min_free_mib, disk_spill.dir().string().c_str());
 +            }
@@ -630,7 +639,7 @@ index 2abdac2eb..9325034ad 100644
 +            return;
 +        }
 +        const auto entry = disk_spill.find(serial);
-+        std::fprintf(stderr, "[ncx] disk-conv: saved %d tokens (%zu checkpoints, %.1f MiB) in %.1f ms; files=%zu used=%.1f/%.0f MiB\n",
++        std::fprintf(stderr, "[ncx] disk-conv: saved %d tokens (%zu checkpoints, %.1f MiB) in %.1f ms; files=%zu used=%.1f/%d MiB\n",
 +                     e.pos, meta.checkpoints.size(), entry ? entry->bytes / 1048576.0 : 0.0,
 +                     (now_s() - t0) * 1000.0, disk_spill.size(), disk_spill.bytes() / 1048576.0, spill_mib);
 +    };
