@@ -103,17 +103,17 @@ int main() {
         check(files == 2, "one complete file per retained logical conversation");
     }
     {
-        const auto rewrite_root = root / "rewrite-tail-test";
+        const auto rewrite_root = root / "prefix-test";
         ConversationSpill spill;
-        check(spill.open(rewrite_root, 32u << 20, error, nullptr, &id), "open rewritten-tail spill tier");
-        check(write(spill, with_checkpoint({1,2,3,4,5,6,7,8,9,10}, {1,2,3,4,5,6,7,8}), 64, 0x35, id, error),
-              "write snapshot with a stable prompt checkpoint");
-        check(write(spill, with_checkpoint({1,2,3,4,5,6,7,8,90,91,92}, {1,2,3,4,5,6,7,8}), 64, 0x36, id, error),
-              "replace re-rendered assistant tail on exact checkpoint lineage");
-        check(spill.size() == 1, "re-rendered append atomically replaces the previous file");
+        check(spill.open(rewrite_root, 32u << 20, error, nullptr, &id), "open exact-prefix spill tier");
+        check(write(spill, meta_for({1,2,3,4,5,6,7,8,9,10}), 64, 0x35, id, error),
+              "write a complete parent checkpoint");
+        check(write(spill, meta_for({1,2,3,4,5,6,7,8,9,10,11,12}), 64, 0x36, id, error),
+              "append an exact full-token prefix");
+        check(spill.size() == 1, "an exact-prefix append replaces the previous checkpoint");
         check(write(spill, with_checkpoint({1,2,3,4,5,60,61,62}, {1,2,3,4,5}), 64, 0x37, id, error),
-              "write a branch that diverges before the saved checkpoint");
-        check(spill.size() == 2, "divergent branch keeps the prior file and creates a new one");
+              "write a branch that diverges inside the saved token stream");
+        check(spill.size() == 2, "a divergent branch keeps the parent and creates a new file");
     }
     {
         const auto cap_root = root / "cap-test";
@@ -121,16 +121,73 @@ int main() {
         check(spill.open(cap_root, 10u << 20, error, nullptr, &id), "open bounded spill tier");
         check(write(spill, meta_for({10, 11, 12}), 5u << 20, 0x44, id, error), "write checkpoint within cap");
         const size_t before = spill.size();
+        const uint64_t before_bytes = spill.bytes();
+        const auto old_file = spill.entry(0).file;
+        auto old_meta = old_file;
+        old_meta.replace_extension(".meta");
+        const auto backup_session = cap_root / "old-session.backup";
+        const auto backup_meta = cap_root / "old-meta.backup";
+        const auto old_time = std::filesystem::last_write_time(old_meta);
+        std::filesystem::copy_file(old_file, backup_session, std::filesystem::copy_options::overwrite_existing, ec);
+        check(!ec, "save a test-only copy for interrupted-commit recovery");
+        std::filesystem::copy_file(old_meta, backup_meta, std::filesystem::copy_options::overwrite_existing, ec);
+        check(!ec, "save the old index for interrupted-commit recovery");
         SessionWriteOptions fail_write;
         fail_write.fault = [](const char* step) { return std::string(step) == "file_flush" ? EIO : 0; };
-        check(!spill.put_streamed(meta_for({10, 11, 12, 13}), source_for(64, 0x55), id, error, nullptr, fail_write),
-              "failed atomic write is refused");
-        check(spill.size() == before, "failed atomic write keeps the old checkpoint");
-        check(!write(spill, meta_for({10, 11, 12, 13}), 5u << 20, 0x55, id, error),
-              "skip append that would exceed cap");
-        check(spill.size() == before, "capacity refusal keeps the old checkpoint");
-        const auto old = spill.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true);
-        check(old.tokens == 3, "old checkpoint remains usable after capacity refusal");
+        check(!spill.put_streamed(meta_for({10, 11, 12, 13}), source_for(5u << 20, 0x55), id, error, nullptr, fail_write),
+              "a replacement can be admitted logically, then fail before publish");
+        check(spill.size() == before && spill.bytes() == before_bytes && std::filesystem::exists(old_file) &&
+              std::filesystem::exists(old_meta), "failed atomic replacement keeps the prior checkpoint and budget");
+        size_t temps_after_failure = 0;
+        for (const auto& item : std::filesystem::directory_iterator(spill.dir()))
+            if (item.path().extension() == ".tmp") ++temps_after_failure;
+        check(temps_after_failure == 0, "failed atomic replacement leaves no temporary file");
+
+        check(write(spill, meta_for({10, 11, 12, 13}), 5u << 20, 0x55, id, error),
+              "a replacement larger than remaining logical room uses the superseded bytes");
+        check(spill.size() == 1 && spill.bytes() <= (10u << 20) && !std::filesystem::exists(old_file),
+              "successful append atomically leaves one logical file under the cap");
+        auto active_file = spill.entry(0).file;
+        auto active_meta = active_file;
+        active_meta.replace_extension(".meta");
+
+        // Model a process stop after the new index was published but before old-file cleanup.
+        const auto stale_session = spill.dir() / "conv-50.session";
+        auto stale_meta = stale_session;
+        stale_meta.replace_extension(".meta");
+        std::filesystem::copy_file(backup_session, stale_session, std::filesystem::copy_options::overwrite_existing, ec);
+        check(!ec, "seed a crash-left old session file");
+        std::filesystem::copy_file(backup_meta, stale_meta, std::filesystem::copy_options::overwrite_existing, ec);
+        check(!ec, "seed its matching old index");
+        std::filesystem::last_write_time(stale_meta, old_time, ec);
+        check(!ec, "mark the crash-left parent older than its replacement");
+        spill.close();
+
+        ConversationSpill restored;
+        check(restored.open(cap_root, 10u << 20, error, nullptr, &id, &adopted) && adopted == 1 && restored.size() == 1,
+              "restart collapses a committed exact-prefix chain to its newest checkpoint");
+        check(!std::filesystem::exists(stale_session) && std::filesystem::exists(active_file) &&
+              std::filesystem::exists(active_meta), "restart removes only the stale parent file");
+        size_t files_after_restart = 0;
+        for (const auto& item : std::filesystem::directory_iterator(restored.dir()))
+            if (item.path().extension() == ".session") ++files_after_restart;
+        check(files_after_restart == 1 &&
+              restored.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true).tokens == 4,
+              "restart restores the latest full-prefix checkpoint as the only file");
+
+        check(!write(restored, meta_for({10, 11, 90}), 5u << 20, 0x66, id, error),
+              "a divergent fork cannot spend the parent's logical capacity");
+        check(restored.size() == 1 &&
+              restored.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true).tokens == 4,
+              "a refused fork leaves the latest checkpoint usable");
+        restored.close();
+
+        ConversationSpill after_refusal;
+        check(after_refusal.open(cap_root, 10u << 20, error, nullptr, &id, &adopted) && adopted == 1 &&
+              after_refusal.size() == 1 &&
+              after_refusal.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true).tokens == 4,
+              "restart after cap refusal restores the latest checkpoint");
+        after_refusal.close();
     }
     {
         const auto image_root = root / "image-test";
