@@ -3,7 +3,8 @@
 `llama-cpp` and the internal `llama-cpp-api` Service keep their existing names
 for routing compatibility. The current engine is Strata C2-Lite, pinned in
 [`strata-c2-lite/source.lock`](strata-c2-lite/source.lock), with a 262,144-token
-context, one request slot, MTP disabled, and text-only input.
+context, one request slot, MTP disabled, and native NemoChonk vision input using
+the pinned Pixtral companion pack in CPU mode.
 
 The canonical LiteLLM and Pi model ID is `c2-lite`. The former
 `qwen4-35b-a3b-gsq-rco-iq3_xxs` name remains as a compatibility alias in Strata
@@ -24,11 +25,28 @@ Pi's levels map to C2 as `off` → `none`, `minimal`/`low` → `low`,
 `medium`/`high` → `high`, and `xhigh` → `max`. The run-config default remains
 `high` for clients that omit the setting.
 
-Persistent disk conversation checkpoints are not enabled by this run config:
-it does not pass `--conversation-spill-persist` or an idle-persist option. The
-pinned C2 source documents persistent spill as opt-in and per-process spill as
-the default. Restart-surviving checkpoint restore has not been verified. No
-cache files are removed by this configuration change.
+Persistent disk conversation checkpoints use the C2-native `ncx` K/V state
+writer, not a text-only prompt cache. The cache is under
+`/data/Strata-data/models/c2-lite/conversation-cache`, capped at 8 GiB, and
+keeps at least 4 GiB free on the PVC. It is keyed by the base model and vision
+pack fingerprints, engine version, KV type, context, vision mode, and state
+geometry. A successful longer request atomically publishes its state before
+the older exact-prefix checkpoint is retired; failed or unaffordable writes
+leave the old checkpoint available. Strict token-prefix branches remain
+separate entries. Restores that would breach the 6 GiB runtime RAM keep floor
+fall back to normal prefill. This is single-process, one-request-at-a-time
+storage; it does not promise concurrent sessions.
+
+The cache can hold approximately three full 256K BF16 K/V snapshots at the
+configured cap, subject to actual checkpoint geometry and free space. Each
+full snapshot is about 2.5 GiB for this model. Saves happen after a response
+has been flushed, so the next queued request can wait for the disk write. The
+cache is new and model-specific; it does not remove or rewrite existing model
+files or other checkpoint data.
+
+The native image path loads the official pinned `NemoChonk-Nano-95B-A7B-Vision.strata`
+Pixtral encoder/projector on CPU. Small CPU-side image encoding may use roughly
+1.7 GiB; monitor the 32 GiB pod limit during long-context image requests.
 
 The existing Mistral and Qwen PVC resources remain declared and untouched.
 Rollback is a revert of the GitOps commit; the shared model data is retained.
