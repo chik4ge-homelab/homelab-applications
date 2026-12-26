@@ -5,3 +5,4 @@ resources:
   - grafana.yaml
   - immich.yaml
   - litellm.yaml
+  - agent-hub.yaml

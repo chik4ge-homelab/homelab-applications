@@ -26,6 +26,10 @@ spec:
         login: true
         passwordSecret:
           name: litellm-db-credentials
+      - name: agent_hub_app
+        login: true
+        passwordSecret:
+          name: agent-hub-db-credentials
   storage:
     storageClass: ceph-rbd
     size: 20Gi

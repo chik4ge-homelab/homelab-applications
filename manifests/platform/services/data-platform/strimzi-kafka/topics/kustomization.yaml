@@ -3,3 +3,4 @@ kind: Kustomization
 
 resources:
   - mimir-ingest-v2.yaml
+  - agent-hub-task-events.yaml
