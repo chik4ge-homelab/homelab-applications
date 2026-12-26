@@ -119,7 +119,8 @@ int main() {
         const auto cap_root = root / "cap-test";
         ConversationSpill spill;
         check(spill.open(cap_root, 10u << 20, error, nullptr, &id), "open bounded spill tier");
-        check(write(spill, meta_for({10, 11, 12}), 5u << 20, 0x44, id, error), "write checkpoint within cap");
+        check(write(spill, with_checkpoint({10, 11, 12}, {10, 11}), 5u << 20, 0x44, id, error),
+              "write checkpoint within cap");
         const size_t before = spill.size();
         const uint64_t before_bytes = spill.bytes();
         const auto old_file = spill.entry(0).file;
@@ -134,7 +135,8 @@ int main() {
         check(!ec, "save the old index for interrupted-commit recovery");
         SessionWriteOptions fail_write;
         fail_write.fault = [](const char* step) { return std::string(step) == "file_flush" ? EIO : 0; };
-        check(!spill.put_streamed(meta_for({10, 11, 12, 13}), source_for(5u << 20, 0x55), id, error, nullptr, fail_write),
+        check(!spill.put_streamed(with_checkpoint({10, 11, 12, 13}, {10, 11}), source_for(5u << 20, 0x55),
+                                  id, error, nullptr, fail_write),
               "a replacement can be admitted logically, then fail before publish");
         check(spill.size() == before && spill.bytes() == before_bytes && std::filesystem::exists(old_file) &&
               std::filesystem::exists(old_meta), "failed atomic replacement keeps the prior checkpoint and budget");
@@ -143,7 +145,7 @@ int main() {
             if (item.path().extension() == ".tmp") ++temps_after_failure;
         check(temps_after_failure == 0, "failed atomic replacement leaves no temporary file");
 
-        check(write(spill, meta_for({10, 11, 12, 13}), 5u << 20, 0x55, id, error),
+        check(write(spill, with_checkpoint({10, 11, 12, 13}, {10, 11}), 5u << 20, 0x55, id, error),
               "a replacement larger than remaining logical room uses the superseded bytes");
         check(spill.size() == 1 && spill.bytes() <= (10u << 20) && !std::filesystem::exists(old_file),
               "successful append atomically leaves one logical file under the cap");
@@ -175,7 +177,7 @@ int main() {
               restored.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true).tokens == 4,
               "restart restores the latest full-prefix checkpoint as the only file");
 
-        check(!write(restored, meta_for({10, 11, 90}), 5u << 20, 0x66, id, error),
+        check(!write(restored, with_checkpoint({10, 11, 90}, {10, 11}), 5u << 20, 0x66, id, error),
               "a divergent fork cannot spend the parent's logical capacity");
         check(restored.size() == 1 &&
               restored.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true).tokens == 4,
@@ -188,6 +190,56 @@ int main() {
               after_refusal.best(std::vector<int32_t>{10, 11, 12, 13, 14}, {}, true).tokens == 4,
               "restart after cap refusal restores the latest checkpoint");
         after_refusal.close();
+    }
+    {
+        const auto lru_root = root / "lru-atomic-test";
+        ConversationSpill spill;
+        check(spill.open(lru_root, 13u << 20, error, nullptr, &id), "open replacement-plus-LRU spill tier");
+        check(write(spill, with_checkpoint({20, 21, 22}, {20, 21}), 4u << 20, 0x71, id, error),
+              "write the append parent before LRU pressure");
+        check(write(spill, meta_for({80, 81, 82}), 7u << 20, 0x72, id, error),
+              "write an unrelated LRU checkpoint");
+        const auto parent_file = spill.entry(0).file;
+        const auto lru_file = spill.entry(1).file;
+        SessionWriteOptions fail_write;
+        fail_write.fault = [](const char* step) { return std::string(step) == "file_flush" ? EIO : 0; };
+        const auto grown = with_checkpoint({20, 21, 22, 23}, {20, 21});
+        check(!spill.put_streamed(grown, source_for(7u << 20, 0x73), id, error, nullptr, fail_write),
+              "a failed write may reserve an LRU victim without deleting it");
+        check(spill.size() == 2 && std::filesystem::exists(parent_file) && std::filesystem::exists(lru_file) &&
+              spill.best(std::vector<int32_t>{20, 21, 22, 24}, {}, true).tokens == 3,
+              "a failed write keeps both the append parent and selected LRU checkpoint usable");
+        size_t temps_after_failure = 0;
+        for (const auto& item : std::filesystem::directory_iterator(spill.dir()))
+            if (item.path().extension() == ".tmp") ++temps_after_failure;
+        check(temps_after_failure == 0, "failed LRU replacement leaves no temporary file");
+
+        check(write(spill, grown, 7u << 20, 0x73, id, error),
+              "a committed append replaces its parent and evicts only an unrelated LRU checkpoint");
+        check(spill.size() == 1 && spill.bytes() <= (13u << 20) && !std::filesystem::exists(parent_file) &&
+              !std::filesystem::exists(lru_file) &&
+              spill.best(std::vector<int32_t>{20, 21, 22, 23, 24}, {}, true).tokens == 4,
+              "successful atomic replacement preserves the latest prefix under the cap");
+    }
+    {
+        const auto fork_root = root / "fork-parent-cap-test";
+        ConversationSpill spill;
+        check(spill.open(fork_root, 17u << 20, error, nullptr, &id), "open fork-aware LRU spill tier");
+        check(write(spill, with_checkpoint({1, 2, 3}, {1, 2}), 4u << 20, 0x81, id, error),
+              "write the original branch parent");
+        check(write(spill, with_checkpoint({1, 2, 4}, {1, 2}), 4u << 20, 0x82, id, error),
+              "write the divergent branch");
+        check(write(spill, meta_for({80, 81, 82}), 7u << 20, 0x83, id, error),
+              "write an unrelated least-recent checkpoint");
+        auto child = with_checkpoint({1, 2, 4, 5}, {1, 2, 4});
+        child.checkpoints.insert(child.checkpoints.begin(), with_checkpoint({1, 2}, {1, 2}).live);
+        check(write(spill, child, 6u << 20, 0x84, id, error),
+              "append to one fork while preserving the shared ancestor");
+        check(spill.size() == 2 &&
+              spill.best(std::vector<int32_t>{1, 2, 3, 6}, {}, true).tokens == 3 &&
+              spill.best(std::vector<int32_t>{1, 2, 4, 5, 6}, {}, true).tokens == 4 &&
+              spill.best(std::vector<int32_t>{80, 81, 82, 83}, {}, true).tokens == 0,
+              "safe LRU eviction keeps both fork lineages and removes only the unrelated checkpoint");
     }
     {
         const auto image_root = root / "image-test";

@@ -2,25 +2,34 @@ diff --git a/engine/include/strata/core/conversation_cache.hpp b/engine/include/
 index f4829701a..0259514fc 100644
 --- a/engine/include/strata/core/conversation_cache.hpp
 +++ b/engine/include/strata/core/conversation_cache.hpp
-@@ -56,3 +56,5 @@ struct ConversationImageKey {
+@@ -54,7 +54,9 @@ inline bool conv_cache_gdsf_env() noexcept {
+ struct ConversationImageKey {
+     int64_t start = 0;
      uint64_t hash = 0;
 -    bool operator==(const ConversationImageKey&) const = default;
 +    bool operator==(const ConversationImageKey& other) const {
 +        return start == other.start && hash == other.hash;
 +    }
  };
+ 
+ struct ConversationCheckpoint {
 diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
-index 422cf59c2..55fa398f6 100644
+index 422cf59c2..1a5fabdee 100644
 --- a/engine/include/strata/core/conversation_spill.hpp
 +++ b/engine/include/strata/core/conversation_spill.hpp
-@@ -73,3 +73,4 @@ inline uint64_t spill_default_budget(uint64_t free_bytes, uint64_t floor_bytes)
--
-+
+@@ -71,7 +71,8 @@ inline uint64_t spill_default_budget(uint64_t free_bytes, uint64_t floor_bytes)
+     return b;
+ }
+ 
 -/// What the tier holds and has promised: `used` (written entries) + `reserved` (writes in flight) never pass `cap`.
 +/// What the tier holds and has promised. A replacement reservation can temporarily put physical files above the
 +/// logical cap; its reclaimed bytes are counted only for admission and the old file stays until commit.
  struct SpillBudget {
-@@ -81,2 +82,13 @@ struct SpillBudget {
+     uint64_t cap = 0, used = 0, reserved = 0;
+     bool reserve(uint64_t n) {
+@@ -79,6 +80,17 @@ struct SpillBudget {
+         reserved += n;
+         return true;
      }
 +    // A durable prefix entry stays on disk until its replacement session and index have both committed.
 +    // Count those bytes as reclaimed for the logical cap while the writer's separate min-free check
@@ -34,13 +43,17 @@ index 422cf59c2..55fa398f6 100644
 +        return true;
 +    }
      /// A write ended: its reservation goes; `written` bytes stay (0 when it failed).  A file larger than its reservation is
-@@ -436,2 +448,97 @@ public:
+     /// the caller's to remove when used would pass the cap (fits_after).
+     void finish(uint64_t reserved_n, uint64_t written) {
+@@ -434,6 +446,160 @@ public:
+         return true;
+     }
  
 +    /// Streams a snapshot whose K/V still lives on the device into the persistent tier.  Unlike `put`, the
 +    /// caller supplies bounded read callbacks instead of first copying every K/V layer into `SavedConversation`.
-+    /// Admission is deliberately conservative: if the new file cannot fit beside the current entries, this
-+    /// transaction is skipped without evicting anything.  Once the atomic session file and its metadata are
-+    /// published, prefix supersession and LRU trimming may reclaim old entries.
++    /// A replacement reserves its exact-prefix ancestors and the minimum safe LRU set, but keeps every old
++    /// file until the new session and metadata have both been published.  The session writer independently
++    /// checks the physical free-space floor, including the temporary old/new overlap.
 +    bool put_streamed(const SavedConversation& meta, const std::vector<SessionKvSource>& kv,
 +                      const SessionFileIdentity& id, std::string& error, uint64_t* serial_out = nullptr,
 +                      const SessionWriteOptions& write_opts = {}) {
@@ -74,8 +87,29 @@ index 422cf59c2..55fa398f6 100644
 +            for (const auto& image : meta.live.imgs) if (image.start < (int64_t)n) ++images_in_prefix;
 +            return images_in_prefix == old.live.imgs.size();
 +        };
++        auto same_checkpoint = [](const ConversationCheckpoint& a, const ConversationCheckpoint& b) {
++            return a.ids == b.ids && a.imgs == b.imgs;
++        };
++        auto shares_checkpoint = [&](const Entry& old) {
++            if (old.peer || old.cvec != meta.cvec) return false;
++#ifdef STRATA_WITH_LOOP
++            if (old.loop_key != meta.loop_key) return false;
++#endif
++            auto matches_image = [&](const ConversationCheckpoint& checkpoint) {
++                if (same_checkpoint(checkpoint, meta.live)) return true;
++                for (const auto& next : meta.checkpoints)
++                    if (same_checkpoint(checkpoint, next)) return true;
++                return false;
++            };
++            if (matches_image(old.live)) return true;
++            for (const auto& checkpoint : old.checkpoints)
++                if (matches_image(checkpoint)) return true;
++            return false;
++        };
 +        uint64_t serial = 0;
 +        uint64_t superseded_bytes = 0;
++        uint64_t planned_reclaimed = 0;
++        std::vector<uint64_t> evict_after_commit;
 +        std::filesystem::path f;
 +        {
 +            std::lock_guard<std::mutex> lk(mu_);
@@ -84,10 +118,23 @@ index 422cf59c2..55fa398f6 100644
 +                if (entry.bytes > UINT64_MAX - superseded_bytes) superseded_bytes = UINT64_MAX;
 +                else superseded_bytes += entry.bytes;
 +            }
-+            if (!budget_.reserve_replacing(need, superseded_bytes)) {
-+                error = need > budget_.cap ? "checkpoint is larger than the logical cache cap" :
-+                    "no logical room after prefix replacement; existing files were kept";
-+                return false;
++            if (need > budget_.cap) { error = "checkpoint is larger than the logical cache cap"; return false; }
++            planned_reclaimed = superseded_bytes;
++            while (!budget_.reserve_replacing(need, planned_reclaimed)) {
++                size_t victim = SIZE_MAX;
++                for (size_t i = 0; i < entries_.size(); ++i) {
++                    const Entry& entry = entries_[i];
++                    if (entry.peer || exact_prefix_lineage(entry) || shares_checkpoint(entry) ||
++                        std::find(evict_after_commit.begin(), evict_after_commit.end(), entry.serial) != evict_after_commit.end())
++                        continue;
++                    if (victim == SIZE_MAX || entry.used < entries_[victim].used) victim = i;
++                }
++                if (victim == SIZE_MAX || entries_[victim].bytes > UINT64_MAX - planned_reclaimed) {
++                    error = "no logical room after prefix replacement and safe LRU admission; existing files were kept";
++                    return false;
++                }
++                planned_reclaimed += entries_[victim].bytes;
++                evict_after_commit.push_back(entries_[victim].serial);
 +            }
 +            serial = next_serial_++;
 +            f = ns_.file_for(serial);
@@ -119,20 +166,49 @@ index 422cf59c2..55fa398f6 100644
 +        }
 +        if (!ok) return false;
 +        e.used = ++tick_;
-+        for (size_t i = entries_.size(); i-- > 0;)
-+            if (exact_prefix_lineage(entries_[i])) drop_locked(i);
-+        entries_.push_back(std::move(e));
-+        while (budget_.over() && entries_.size() > 1) {
-+            const size_t victim = lru_locked();
-+            if (victim == SIZE_MAX) break;
-+            drop_locked(victim);
++        // `need` is an upper estimate. If the completed file is larger, select any additional safe
++        // LRU entries now, while the old checkpoint and every LRU file are still available for rollback.
++        uint64_t final_reclaimed = superseded_bytes;
++        for (const uint64_t victim : evict_after_commit) {
++            const size_t i = index_locked(victim);
++            if (i != SIZE_MAX && entries_[i].bytes <= UINT64_MAX - final_reclaimed)
++                final_reclaimed += entries_[i].bytes;
 +        }
++        while (budget_.used > final_reclaimed && budget_.used - final_reclaimed > budget_.cap) {
++            size_t victim = SIZE_MAX;
++            for (size_t i = 0; i < entries_.size(); ++i) {
++                const Entry& entry = entries_[i];
++                if (entry.peer || exact_prefix_lineage(entry) || shares_checkpoint(entry) ||
++                    std::find(evict_after_commit.begin(), evict_after_commit.end(), entry.serial) != evict_after_commit.end())
++                    continue;
++                if (victim == SIZE_MAX || entry.used < entries_[victim].used) victim = i;
++            }
++            if (victim == SIZE_MAX || entries_[victim].bytes > UINT64_MAX - final_reclaimed) {
++                std::error_code ec;
++                std::filesystem::remove(meta_path(f), ec);
++                std::filesystem::remove(f, ec);
++                budget_.drop(written);
++                error = "completed checkpoint exceeded its estimate; existing files were kept";
++                return false;
++            }
++            final_reclaimed += entries_[victim].bytes;
++            evict_after_commit.push_back(entries_[victim].serial);
++        }
++        for (size_t i = entries_.size(); i-- > 0;)
++            if (exact_prefix_lineage(entries_[i]) ||
++                std::find(evict_after_commit.begin(), evict_after_commit.end(), entries_[i].serial) != evict_after_commit.end())
++                drop_locked(i);
++        entries_.push_back(std::move(e));
 +        if (serial_out) *serial_out = serial;
 +        return true;
 +    }
 +
      /// The entry and the prefix it gives `prompt`, by the RAM cache's rule (ConversationCache::best): its live state or a
-@@ -809,2 +916,40 @@ private:
+     /// checkpoint, same pictures, same steering; ties prefer the newest.  Reach it by `serial` (find / take_serial).
+     template <class Token>
+@@ -807,6 +973,44 @@ private:
+             }
+         }
          std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t != b.t ? a.t < b.t : a.e.serial < b.e.serial; });
 +        if (!peer && found.size() > 1) {
 +            // Recovery after a process stop between publishing the replacement and unlinking its parent.
@@ -173,11 +249,15 @@ index 422cf59c2..55fa398f6 100644
 +            found = std::move(kept);
 +        }
          for (auto& f : found) {
+             f.e.serial = prefix | f.e.serial;
+             if (peer && index_locked(f.e.serial) != SIZE_MAX) continue;   // (listed by an earlier look)
 diff --git a/engine/src/nemochonk/CMakeLists.txt b/engine/src/nemochonk/CMakeLists.txt
 index 579245a87..3e3cc8908 100644
 --- a/engine/src/nemochonk/CMakeLists.txt
 +++ b/engine/src/nemochonk/CMakeLists.txt
-@@ -227,5 +227,5 @@ if(_nc_target_cuda_archs)
+@@ -225,9 +225,9 @@ target_compile_options(ncx_kern PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-O3 --expt-re
+ if(_nc_target_cuda_archs)
+   set_target_properties(ncx_kern PROPERTIES CUDA_ARCHITECTURES "${_nc_target_cuda_archs}")
  endif()
 -add_executable(ncx ncx/ncx_main.cu ncx/ncx_c2_step.cu ncx/ncx_c2_dsa_pp.cu ncx/ncx_peer.cu $<TARGET_OBJECTS:ncx_kern> ncx/ncx_vision.cu ncx/ncx_vision_cpu.cpp ncx/ncx_vision_img.cpp)
 +add_executable(ncx ncx/ncx_main.cu ncx/ncx_c2_step.cu ncx/ncx_c2_dsa_pp.cu ncx/ncx_peer.cu $<TARGET_OBJECTS:ncx_kern> ncx/ncx_vision.cu ncx/ncx_vision_cpu.cpp ncx/ncx_vision_img.cpp ${_engine_root}/src/core/conversation_file.cpp)
@@ -185,6 +265,8 @@ index 579245a87..3e3cc8908 100644
 -target_link_libraries(ncx PRIVATE nemochonk_core ncx_zstd ${CMAKE_DL_LIBS})
 +target_link_libraries(ncx PRIVATE nemochonk_core ncx_zstd Threads::Threads ${CMAKE_DL_LIBS})
  set_source_files_properties(ncx/ncx_c2_step.cu ncx/ncx_c2_dsa_pp.cu PROPERTIES COMPILE_OPTIONS "--use_fast_math")  # the attention kernels of nc_kernels.cu, same bits
+ target_compile_options(ncx PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-O3 --expt-relaxed-constexpr -lineinfo>
+   $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<BOOL:${NEMOCHONK_PTXAS_VERBOSE}>>:--ptxas-options=-v>)
 diff --git a/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp b/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp
 new file mode 100644
 index 000000000..8a36c890a
@@ -230,27 +312,43 @@ diff --git a/engine/src/nemochonk/ncx/ncx_main.cu b/engine/src/nemochonk/ncx/ncx
 index 9a5012d5e..6d95f4a38 100644
 --- a/engine/src/nemochonk/ncx/ncx_main.cu
 +++ b/engine/src/nemochonk/ncx/ncx_main.cu
-@@ -14,2 +14,3 @@
+@@ -12,6 +12,7 @@
+ //   ncx dumptaps --model PACK --ids ... --taps DIR    streams after every block (first 24 tokens), float32
+ #include "nc_kernels.cuh"
  #include "ncx_arch.hpp"
 +#include "ncx_cgroup_memory.hpp"
  #include "ncx_cpu_expert.hpp"
-@@ -29,2 +30,4 @@
+ #include "ncx_kernels.hpp"
+ #include "ncx_c2_experts_pp.hpp"
+@@ -27,12 +28,15 @@
+ #include "ncx_peer.hpp"
+ #include "ncx_vision.hpp"
  #include "nc_pdl.cuh"
 +#include "strata/core/conversation_file.hpp"
 +#include "strata/core/conversation_spill.hpp"
  
-@@ -35,2 +38,3 @@
+ #ifndef NCX_VERSION
+ #define NCX_VERSION "0.2.35-ncx"
+ #endif
+ 
  #include <algorithm>
 +#include <array>
  #include <atomic>
-@@ -176,4 +180,4 @@ static double ncx_host_avail_bytes() {
+ #include <chrono>
+ #include <condition_variable>
+@@ -174,23 +178,28 @@ static double ncx_host_avail_bytes() {
+     const bool cg_v2 = read_u64("/sys/fs/cgroup/memory.max", lim) && read_u64("/sys/fs/cgroup/memory.current", cur);
+     const bool cg_v1 = !cg_v2 && read_u64("/sys/fs/cgroup/memory/memory.limit_in_bytes", lim) && read_u64("/sys/fs/cgroup/memory/memory.usage_in_bytes", cur);
      if ((cg_v2 || cg_v1) && lim > 0 && lim < (1ull << 60)) {
 -        // Reclaimable file page cache inside the cgroup can be evicted; subtract only anonymous usage when available.
 -        uint64_t reclaimable = 0;
 +        // `file` includes shmem; subtract only non-shmem file cache. `inactive_file` overlaps with that cache and is a fallback, not an extra pool.
 +        ncx::CgroupMemoryStat stat;
          {
-@@ -184,6 +188,12 @@ static double ncx_host_avail_bytes() {
+             std::ifstream st(cg_v2 ? "/sys/fs/cgroup/memory.stat" : "/sys/fs/cgroup/memory/memory.stat");
+             std::string k;
+             uint64_t v = 0;
+             while (st >> k >> v) {
                  if (cg_v2) {
 -                    if (k == "inactive_file" || k == "file") reclaimable = std::max(reclaimable, v);
 +                    if (k == "file") { stat.file_bytes = v; stat.has_file = true; }
@@ -266,19 +364,27 @@ index 9a5012d5e..6d95f4a38 100644
 +                    else if (k == "total_inactive_file") { stat.inactive_file_bytes = v; stat.has_inactive_file = true; }
 +                    else if (k == "inactive_file" && !stat.has_inactive_file) { stat.inactive_file_bytes = v; stat.has_inactive_file = true; }
                  }
-@@ -191,4 +201,3 @@ static double ncx_host_avail_bytes() {
+             }
          }
 -        const uint64_t eff_used = cur > reclaimable ? cur - reclaimable : 0;
 -        const double cg_avail = lim > eff_used ? (double)(lim - eff_used) : 0.0;
 +        const double cg_avail = (double)ncx::cgroup_available_bytes(lim, cur, stat);
          if (avail <= 0.0 || cg_avail < avail) avail = cg_avail;
-@@ -5950,2 +5959,5 @@ int main(int argc, char** argv) {
+     }
+     return avail;
+@@ -5948,6 +5957,9 @@ int main(int argc, char** argv) {
+     }
+     int cpu_experts_arg = -1, prefix_cache_arg = 1, max_ckpts_arg = 12;
      int conv_cache_mib_arg = 0, conv_cache_slots_arg = 12, conv_cache_min_tokens_arg = 1024;
 +    bool conv_spill_persist_arg = false;
 +    std::string conv_spill_dir_arg;
 +    int conv_spill_mib_arg = 0, conv_spill_min_free_mib_arg = 4096, conv_spill_min_tokens_arg = 1024;
      std::string predict_arg;
-@@ -6020,2 +6032,7 @@ int main(int argc, char** argv) {
+     int spec_arg = -1;
+     bool no_mtp_arg = false, no_look_arg = false, no_pred_arg = false;
+@@ -6018,6 +6030,11 @@ int main(int argc, char** argv) {
+         else if (a == "--conversation-cache-mib") conv_cache_mib_arg = std::atoi(nx().c_str());
+         else if (a == "--conversation-cache-slots") conv_cache_slots_arg = std::atoi(nx().c_str());
          else if (a == "--conversation-cache-min-tokens") conv_cache_min_tokens_arg = std::atoi(nx().c_str());
 +        else if (a == "--conversation-spill-persist") conv_spill_persist_arg = true;
 +        else if (a == "--conversation-spill-dir") conv_spill_dir_arg = nx();
@@ -286,25 +392,37 @@ index 9a5012d5e..6d95f4a38 100644
 +        else if (a == "--conversation-spill-min-free-mib") conv_spill_min_free_mib_arg = std::atoi(nx().c_str());
 +        else if (a == "--conversation-spill-min-tokens") conv_spill_min_tokens_arg = std::atoi(nx().c_str());
          else if (a == "--vision") vision_pack = nx();
-@@ -6186,2 +6203,6 @@ int main(int argc, char** argv) {
+         else if (a == "--vision-mode") vision_mode = nx();
+         else if (a == "--image") image_path = nx();
+@@ -6184,6 +6201,10 @@ int main(int argc, char** argv) {
+     if (!e.load(model, ctx, tmax)) return 1;
+     if (!dmtp_path.empty() && !e.load_dmtp(dmtp_path)) return 1;
      if (cmd == "serve") {
 +        if (conv_spill_persist_arg && (conv_spill_dir_arg.empty() || conv_spill_mib_arg <= 0 || conv_spill_min_free_mib_arg < 0 || conv_spill_min_tokens_arg < 16)) {
 +            std::fprintf(stderr, "[ncx] persistent conversation cache needs --conversation-spill-dir, positive --conversation-spill-mib, and valid floor/min-tokens\n");
 +            return 2;
 +        }
          // greedy requests are decoded speculatively (draft from the request's predicted output and the history) when at least 40% of the experts are in the VRAM pool (below that the CPU experts matter more and are kept); --spec 0|1 overrides.
-@@ -6195,3 +6216,5 @@ int main(int argc, char** argv) {
+         // In --peer-pool mode GPU0's local hot pool determines synchronous verify misses, so gate auto spec on local pool coverage (#10765).
+         const double covered = e.tier.full ? 1.0 : (double)(e.tier.nslots - e.tier.nscratch + e.peer_expert_count) / (double)std::max<size_t>(1, e.pack.experts.size());
+@@ -6193,7 +6214,9 @@ int main(int argc, char** argv) {
+         if (g_serve_spec) gdp_hist_setup(e);
+         std::fprintf(stderr, "[ncx] serve: speculative decode %s (experts in VRAM %.0f%%)\n", g_serve_spec ? "on" : "off", 100.0 * covered);
          return run_serve_ncx(e, tmax, prefix_cache_arg != 0, max_ckpts_arg, vision_pack.empty() ? nullptr : &vision_enc,
 -                             conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg);
 +                             conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg,
 +                             conv_spill_persist_arg, conv_spill_dir_arg, conv_spill_mib_arg,
 +                             conv_spill_min_free_mib_arg, conv_spill_min_tokens_arg, model, vision_pack, vision_mode);
      }
+     if (cmd == "image") {
+         // image --vision VPACK [--vision-mode auto|gpu|cpu] --image PATH --ids-file F (prompt ids with the [IMG]=10 placeholders) --gen N
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
 index 2abdac2eb..70108fb4c 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
-@@ -284,2 +284,164 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
+@@ -282,6 +282,168 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
+     return h2d_bytes;
+ }
  
 +static uint64_t ncx_image_key(uint64_t hash, uint64_t bytes) {
 +    // Session files carry one 64-bit image key plus its token position. Fold the original byte count into the
@@ -469,7 +587,11 @@ index 2abdac2eb..70108fb4c 100644
 +}
 +
  // host sampler over the top candidates of one logits row (temperature, top_k, top_p, min_p)
-@@ -504,3 +666,6 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
+ static int ncx_sample(const std::vector<float>& lg, float temp, float top_p, float min_p, int top_k, std::mt19937_64& rng) {
+     const int NC = 512;
+@@ -502,7 +664,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
+ }
+ 
  static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, NcxVision* vis,
 -                         int conv_cache_mib = 0, int conv_cache_slots = 12, int conv_min_tokens = 1024) {
 +                         int conv_cache_mib, int conv_cache_slots, int conv_min_tokens,
@@ -477,7 +599,11 @@ index 2abdac2eb..70108fb4c 100644
 +                         int spill_min_tokens, const std::string& model_path, const std::string& vision_path,
 +                         const std::string& vision_mode) {
      struct Q {
-@@ -539,8 +704,87 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         std::mutex mu;
+         std::condition_variable cv;
+@@ -537,12 +702,91 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         std::fprintf(stderr, "[ncx] serve: host-RAM conversation cache ON (%d MiB, %d slots, min %d tokens)\n",
+                      conv_cache_mib, conv_cache_slots, conv_min_tokens);
      }
 +    strata::core::ConversationSpill disk_spill;
 +    strata::core::SessionFileIdentity disk_id{};
@@ -567,7 +693,11 @@ index 2abdac2eb..70108fb4c 100644
 -                conv_on ? conv_cache_mib : 0, conv_on ? conv_cache_slots : 0);
 +                conv_on ? conv_cache_mib : 0, conv_on ? conv_cache_slots : 0, disk_on ? spill_mib : 0);
      std::printf("READY %d stop\n", e.max_ctx);
-@@ -657,2 +901,86 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+     std::fflush(stdout);
+ 
+@@ -655,6 +899,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         cks.push_back(std::move(c));
+     };
  
 +    auto persist_live = [&]() {
 +        if (!disk_on || e.pos < disk_min_tokens || live.size() < (size_t)e.pos) return;
@@ -654,13 +784,21 @@ index 2abdac2eb..70108fb4c 100644
 +    };
 +
      uint64_t gen_seq = 0;
-@@ -737,2 +1065,5 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+     for (;;) {
+         std::string line;
+@@ -735,6 +1063,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+                 if (!ncx_hash_file(image_paths[k], req_img_h[k], req_img_b[k])) {
+                     req_img_h[k] = 0;
                      req_img_b[k] = 0;
 +                } else {
 +                    req_img_h[k] = ncx_image_key(req_img_h[k], req_img_b[k]);
 +                    req_img_b[k] = 0;
                  }
-@@ -764,3 +1095,47 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             }
+         }
+@@ -762,7 +1093,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             }
+         }
          const bool use_parked = best_parked && best_parked_ckpt && (!best || best_parked_ckpt->toks.size() > best->toks.size());
 -        const NcxCkpt* chosen = use_parked ? best_parked_ckpt : best;
 +        NcxCkpt disk_ckpt;
@@ -709,12 +847,20 @@ index 2abdac2eb..70108fb4c 100644
 +        }
 +        const NcxCkpt* chosen = use_disk ? &disk_ckpt : (use_parked ? best_parked_ckpt : best);
          const size_t chosen_pc = chosen ? chosen->toks.size() : 0;
-@@ -798,3 +1173,3 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         std::vector<NcxImgSig> new_live_imgs;
+         bool has_new_img_tokens = false;
+@@ -796,7 +1171,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+                 const int nt = gh * gw;
+                 total_new += (size_t)nt;
                  all.insert(all.end(), emb.begin(), emb.end());
 -                new_live_imgs.push_back(NcxImgSig{req_img_h[k], req_img_b[k], nt});
 +                new_live_imgs.push_back(NcxImgSig{req_img_h[k], 0, nt});
              }
-@@ -817,3 +1192,27 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             if (bad) { std::fflush(stdout); continue; }
+             size_t n10_tail = 0;
+@@ -815,7 +1190,31 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         const double t0 = now_s();
+         bool mtp_live = e.mtp.loaded && g_serve_spec && !has_new_img_tokens;  // the MTP cells are kept in step through this request
          bool have_prev = false;
 -        if (use_parked) {
 +        if (use_disk) {
@@ -743,39 +889,65 @@ index 2abdac2eb..70108fb4c 100644
 +            std::fprintf(stderr, "[ncx] disk-conv: H2D restore %.1f MiB in %.1f ms\n", disk_h2d_bytes / 1048576.0, disk_restore_ms);
 +        } else if (use_parked) {
              best_parked->used = ++park_clock;
-@@ -991,2 +1390,3 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             park_live(best_parked);
+             if (!best_parked_ckpt->mtp_ok) mtp_live = false;
+@@ -989,6 +1388,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             add_ckpt();  // the same prompt sent again goes on from here (already taken when the read was planned: then only its age changes)
+             std::printf("DONE 0 %d %.2f 0.00 stopped 0 0 %d 0 0\n", n, pp_ms, reused);
              std::fflush(stdout);
 +            persist_live();
              continue;
-@@ -999,2 +1399,3 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         }
+         add_ckpt();  // end of prompt
+@@ -997,6 +1397,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             std::printf("DONE 0 %d %.2f 0.00 length 0 0 %d %llu %llu\n", n, pp_ms, reused, (unsigned long long)(e.tier.hits - h0),
+                         (unsigned long long)(e.tier.hits - h0 + e.tier.misses - m0));
              std::fflush(stdout);
 +            persist_live();
              continue;
-@@ -1129,2 +1530,3 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         }
+         // ---- decode ----
+@@ -1127,6 +1528,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             std::fprintf(stderr, "[ncx] spec: pred %llu/%llu accepted, lookup %llu/%llu accepted, %d tokens in %.0f ms\n", pred_accepted, pred_drafted, look_accepted, look_drafted,
+                          gen_cnt, tg_ms);
          std::fflush(stdout);
 +        persist_live();
      }
+     rd.detach();
+     return 0;
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
 index 1e4df57b8..fe242c409 100644
 --- a/tools/docker/Dockerfile.src
 +++ b/tools/docker/Dockerfile.src
-@@ -44,2 +44,4 @@ ARG BUILD_INKLING=1
+@@ -42,6 +42,8 @@ ARG BUILD_HY4=1
+ ARG BUILD_INKLING=1
+ # Ling-3.2-Air (strata-ling32): off until it is released; it is built for the architectures of CUDA_ARCHITECTURES that are 75 or newer (Turing runs the SIMT kernels; the tensor-core paths are sm_80+)
  ARG BUILD_LING32=0
 +ARG BUILD_NEMOCHONK=0
 +ARG BUILD_JOBS=0
  ARG ENGINE_VERSION=
-@@ -57,2 +59,3 @@ RUN set -e; \
+ RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
+ # ggml comes from the vendored engine/third_party/strata-ggml; strata-vision is Strata's own reader (terminal/tools/vision/own): nothing is downloaded
+@@ -55,21 +57,29 @@ RUN set -e; \
+     /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+         -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
          -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
 +        -DSTRATA_BUILD_NEMOCHONK=$BUILD_NEMOCHONK \
          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
-@@ -63,3 +66,5 @@ RUN set -e; \
+         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+     . tools/packaging/engine_targets.sh; targets=$(engine_targets /venv/bin/cmake build); \
+     [ "$BUILD_HY4" = "1" ] && targets="$targets strata-hy4" || true; \
+     [ "$BUILD_INKLING" = "1" ] && targets="$targets strata-inkling" || true; \
      [ "$BUILD_LING32" = "1" ] && targets="$targets strata-ling32" || true; \
 -    /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
 +    [ "$BUILD_NEMOCHONK" = "1" ] && targets="$targets ncx" || true; \
 +    jobs="$BUILD_JOBS"; [ "$jobs" -gt 0 ] || jobs="$(nproc)"; \
 +    /venv/bin/cmake --build build --target $targets -j "$jobs"; \
      if [ "$BUILD_VISION" = "1" ]; then \
-@@ -70,4 +75,9 @@ RUN set -e; \
+       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
+           -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+       /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
+     fi
  RUN set -e; \
 -    mkdir -p /stage /engine /shapes; \
 +    mkdir -p /stage /engine /shapes /stage-nemochonk; \
@@ -786,11 +958,19 @@ index 1e4df57b8..fe242c409 100644
 +      python3 tools/packaging/collect_libs.py --binary build/nemochonk/ncx --search /usr/local/cuda/lib64 --out /stage-nemochonk --also 'libcublasLt.so*'; \
 +    fi; \
      [ -f build/libstrata_kq.so ] && cp build/libstrata_kq.so /stage/ || true; \
-@@ -151,2 +161,3 @@ COPY --from=engine-build /engine/ /opt/strata/components/engine/
+     [ -f build-vision/bin/strata-vision ] && cp build-vision/bin/strata-vision /stage/ || true; \
+     ver="${ENGINE_VERSION:-$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)}"; \
+@@ -149,6 +159,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certifi
+ COPY --from=terminal /opt/strata/terminal /opt/strata/terminal
+ COPY --from=engine-build /engine/ /opt/strata/components/engine/
  COPY --from=engine-build /shapes/ /opt/strata/components/shapes/
 +COPY --from=engine-build /stage-nemochonk/ /opt/strata/nemochonk/
  COPY tools/docker/entrypoint.sh tools/docker/healthcheck.sh /opt/strata/
-@@ -163,3 +174,8 @@ RUN set -e; \
+ COPY tools/docker/strata-wrapper.sh /usr/local/bin/strata
+ RUN chmod 0755 /opt/strata/entrypoint.sh /opt/strata/healthcheck.sh /usr/local/bin/strata
+@@ -161,7 +172,12 @@ RUN set -e; \
+              done | sort -u); \
+       if [ -n "$miss" ]; then echo "MISSING LIBRARIES in $d"; echo "$miss"; exit 1; fi; \
        echo "libraries of $d resolve inside this image"; \
 -    done
 +    done; \
@@ -800,3 +980,5 @@ index 1e4df57b8..fe242c409 100644
 +      /opt/strata/nemochonk/strata-nemochonk --version; \
 +    fi
  ENV STRATA_COMPONENTS_DIR=/opt/strata/components STRATA_INSTALL_DIR=/data/install XDG_STATE_HOME=/data/state \
+     XDG_CONFIG_HOME=/data/config HOME=/data/home PORT=8080 LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 STRATA_IN_DOCKER=1 \
+     NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
