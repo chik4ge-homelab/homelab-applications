@@ -26,6 +26,8 @@
     "--vision-mode", "cpu",
     "--ram-gib", "0",
     "--vram-reserve-mib", "1024",
+    "--conversation-cache-mib", "256",
+    "--conversation-cache-slots", "1",
     "--conversation-spill-persist",
     "--conversation-spill-dir", "/data/Strata-data/models/c2-lite/conversation-cache",
     "--conversation-spill-mib", "8192",
