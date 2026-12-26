@@ -3,7 +3,7 @@ source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
 upstream_base_commit: b931c30634583e5db46bb8ef95433b13d588c249
 target_platform: linux-x86_64
 cuda_architecture: sm_86
-integration_patch_sha256: 12cddf02fc016d524efcd60d0960de808313ed5129e9c6381a34c28fa160fab3
+integration_patch_sha256: 447024ac7b0e99335aeeda34a6caa9620123ee073c8b02805b524137e508b5ca
 image_commit: ae093f737af43eb4a684ff97666b236d3c7bc78f
 image_digest: sha256:7c36258786e45e379fec99d6b861ea0aead16cb17ccec39988a8f925e5707019
 
@@ -17,12 +17,3 @@ model_license_file: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Na
 
 # The source README says Linux has not been tested. The pinned sm_86 build is
 # deployed for the C2-Lite runtime; the separate Qwen assets remain retained.
-
-vision_repo: https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata
-vision_revision: d3b310494081437ae27c6617e733d733ce43a098
-vision_file: NemoChonk-Nano-95B-A7B-Vision.strata
-vision_size_bytes: 1742110720
-vision_sha256: 61441ddcea8bba6e78495407f3e85ce6b2d04b9c15a16012b664d32c4b7259bf
-vision_license: Mistral 5 Ecosystem Open-Weight License
-vision_license_file: https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/blob/d3b310494081437ae27c6617e733d733ce43a098/LICENSE.md
-vision_license_sha256: 6fe2ba6703c7530629e338d7e6cbb5e31a3bce8140872798fd75f21f2f70d38b

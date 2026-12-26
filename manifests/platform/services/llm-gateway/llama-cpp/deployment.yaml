@@ -44,12 +44,6 @@ spec:
               test "$(stat -c %s "$model")" = 29397340000
               echo 'b78eb872bc4002e8dbefcbc2ea44519dfe0117192266f721372f0139f30cc3eb  '"$model" | sha256sum -c -
               tokenizer=/data/Strata-data/models/c2-lite/tokenizer
-              vision=/data/Strata-data/models/c2-lite/NemoChonk-Nano-95B-A7B-Vision.strata
-              test "$(stat -c %s "$vision")" = 1742110720
-              echo '61441ddcea8bba6e78495407f3e85ce6b2d04b9c15a16012b664d32c4b7259bf  '"$vision" | sha256sum -c -
-              vision_license=/data/Strata-data/models/c2-lite/NemoChonk-Nano-95B-A7B-Vision.LICENSE.md
-              test "$(stat -c %s "$vision_license")" = 3010
-              echo '6fe2ba6703c7530629e338d7e6cbb5e31a3bce8140872798fd75f21f2f70d38b  '"$vision_license" | sha256sum -c -
               if [ -s "$tokenizer/tokenizer.json" ] && [ -s "$tokenizer/chat_template.jinja" ]; then
                 exit 0
               fi
@@ -103,8 +97,6 @@ spec:
             - --strict-model
             - --offline
           env:
-            - name: NCXV_THREADS
-              value: "4"
             - name: API_KEY
               valueFrom:
                 secretKeyRef:
