@@ -44,7 +44,7 @@ jobs:
           patch=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
           expected=$(sed -n 's/^integration_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
           echo "$expected  $patch" | sha256sum -c -
-          git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
+          git -C .strata-c2-lite-src apply --unidiff-zero "$GITHUB_WORKSPACE/$patch"
           git -C .strata-c2-lite-src diff --check
           grep -q 'STRATA_BUILD_NEMOCHONK=\$BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
           grep -q 'BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
