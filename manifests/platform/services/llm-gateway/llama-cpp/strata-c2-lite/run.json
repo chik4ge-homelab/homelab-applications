@@ -15,13 +15,12 @@
   "parallel": 1,
   "model_name": "c2-lite",
   "aliases": ["qwen4-35b-a3b-gsq-rco-iq3_xxs"],
-  "mtp": true,
+  "mtp": false,
   "reasoning_effort": "high",
   "args": [
     "--model", "/data/Strata-data/models/c2-lite/Contour-C2-Lite-95B-A7B-MTP.gguf",
     "--ctx", "16384", "--max-ctx", "16384",
     "--kv", "bf16", "--tmax", "64",
-    "--spec", "1", "--dmtp5", "gguf",
     "--vram-reserve-mib", "1024"
   ],
   "env": {
