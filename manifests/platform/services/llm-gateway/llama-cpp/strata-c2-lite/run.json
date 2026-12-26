@@ -26,7 +26,7 @@
   "env": {
     "NCX_PROFILE": "/data/Strata-data/models/c2-lite/experts.profile",
     "NCX_CPU_ISA": "avx2",
-    "NCX_RAM_KEEP_GIB": "2",
+    "NCX_RAM_KEEP_GIB": "6",
     "NCX_C2_TIME": "1",
     "NCX_SCRATCH_MAX": "16",
     "NCX_PP_STAGE": "128,512",
