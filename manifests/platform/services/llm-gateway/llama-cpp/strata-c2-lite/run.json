@@ -22,8 +22,15 @@
     "--model", "/data/Strata-data/models/c2-lite/Contour-C2-Lite-95B-A7B-MTP.gguf",
     "--ctx", "262144", "--max-ctx", "262144",
     "--kv", "bf16", "--tmax", "64",
+    "--vision", "/data/Strata-data/models/c2-lite/NemoChonk-Nano-95B-A7B-Vision.strata",
+    "--vision-mode", "cpu",
     "--ram-gib", "0",
-    "--vram-reserve-mib", "1024"
+    "--vram-reserve-mib", "1024",
+    "--conversation-spill-persist",
+    "--conversation-spill-dir", "/data/Strata-data/models/c2-lite/conversation-cache",
+    "--conversation-spill-mib", "8192",
+    "--conversation-spill-min-free-mib", "4096",
+    "--conversation-spill-min-tokens", "1024"
   ],
   "env": {
     "NCX_PROFILE": "/data/Strata-data/models/c2-lite/experts.profile",

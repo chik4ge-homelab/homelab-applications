@@ -9,6 +9,7 @@ on:
       - .github/workflows/build-strata-c2-lite.yml
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/conversation-spill-test.cpp
 
 permissions:
   contents: read
@@ -43,7 +44,7 @@ jobs:
           patch=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
           expected=$(sed -n 's/^integration_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
           echo "$expected  $patch" | sha256sum -c -
-          git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
+          git -C .strata-c2-lite-src apply --unidiff-zero "$GITHUB_WORKSPACE/$patch"
           git -C .strata-c2-lite-src diff --check
           grep -q 'STRATA_BUILD_NEMOCHONK=\$BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
           grep -q 'BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
@@ -57,6 +58,17 @@ jobs:
             manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/cgroup-memory-test.cpp \
             -o /tmp/cgroup-memory-test
           /tmp/cgroup-memory-test
+
+      - name: Test persistent C2 conversation spill
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -Wall -Wextra -Werror \
+            -I .strata-c2-lite-src/engine/include -I .strata-c2-lite-src/engine \
+            manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/conversation-spill-test.cpp \
+            .strata-c2-lite-src/engine/src/core/conversation_file.cpp \
+            -pthread -o /tmp/ncx-conversation-spill-test
+          /tmp/ncx-conversation-spill-test
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3

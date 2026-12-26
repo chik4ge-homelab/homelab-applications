@@ -154,3 +154,544 @@ index 1e4df57b8..fe242c409 100644
  ENV STRATA_COMPONENTS_DIR=/opt/strata/components STRATA_INSTALL_DIR=/data/install XDG_STATE_HOME=/data/state \
      XDG_CONFIG_HOME=/data/config HOME=/data/home PORT=8080 LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 STRATA_IN_DOCKER=1 \
      NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
+diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
+index 422cf59c2..9f2935f47 100644
+--- a/engine/include/strata/core/conversation_spill.hpp
++++ b/engine/include/strata/core/conversation_spill.hpp
+@@ -436,0 +437,79 @@ public:
++    /// Streams a snapshot whose K/V still lives on the device into the persistent tier.  Unlike `put`, the
++    /// caller supplies bounded read callbacks instead of first copying every K/V layer into `SavedConversation`.
++    /// Admission is deliberately conservative: if the new file cannot fit beside the current entries, this
++    /// transaction is skipped without evicting anything.  Once the atomic session file and its metadata are
++    /// published, prefix supersession and LRU trimming may reclaim old entries.
++    bool put_streamed(const SavedConversation& meta, const std::vector<SessionKvSource>& kv,
++                      const SessionFileIdentity& id, std::string& error, uint64_t* serial_out = nullptr,
++                      const SessionWriteOptions& write_opts = {}) {
++        if (!meta.kv.empty()) { error = "streamed session metadata must not contain K/V arrays"; return false; }
++        uint64_t need = (uint64_t) meta.bytes() + (uint64_t(1) << 20);
++        for (const auto& layer : kv) {
++            for (size_t part : layer.sizes) {
++                if (part > UINT64_MAX - need) { error = "streamed session size overflows"; return false; }
++                need += (uint64_t) part;
++            }
++        }
++        uint64_t serial = 0;
++        std::filesystem::path f;
++        {
++            std::lock_guard<std::mutex> lk(mu_);
++            if (!enabled_locked()) { error = "the SSD tier is off"; return false; }
++            if (need > budget_.cap || budget_.used + budget_.reserved > budget_.cap - need) {
++                error = "no room beside existing checkpoints; existing files were kept";
++                return false;
++            }
++            if (!budget_.reserve(need)) { error = "no room beside existing checkpoints; existing files were kept"; return false; }
++            serial = next_serial_++;
++            f = ns_.file_for(serial);
++        }
++        size_t written = 0;
++        const bool ok = session_file_write(f.string(), meta, kv, id, written, error, write_opts);
++        if (!ok) {
++            std::error_code ec;
++            std::filesystem::remove(f, ec);
++        }
++        Entry e;
++        if (ok) {
++#ifdef STRATA_WITH_LOOP
++            e.serial = serial; e.file = f; e.bytes = written; e.cvec = meta.cvec; e.loop_key = meta.loop_key;
++#else
++            e.serial = serial; e.file = f; e.bytes = written; e.cvec = meta.cvec;
++#endif
++            e.live = stub(meta.live);
++            for (const auto& c : meta.checkpoints) e.checkpoints.push_back(stub(c));
++        }
++        std::lock_guard<std::mutex> lk(mu_);
++        budget_.finish(need, ok ? written : 0);
++        if (ok && ns_.persistent() && !meta_write(f, e, id)) {
++            std::error_code ec;
++            std::filesystem::remove(f, ec);
++            budget_.drop(written);
++            error = "the entry's index file could not be written";
++            return false;
++        }
++        if (!ok) return false;
++        e.used = ++tick_;
++        auto exact_prefix_lineage = [&](const Entry& old) {
++            const size_t n = old.live.ids.size();
++            if (old.peer || old.cvec != meta.cvec || n == 0 || n > meta.live.ids.size() ||
++                !std::equal(old.live.ids.begin(), old.live.ids.end(), meta.live.ids.begin()) ||
++                old.live.imgs.size() > meta.live.imgs.size()) return false;
++            for (size_t i = 0; i < old.live.imgs.size(); ++i)
++                if (!(old.live.imgs[i] == meta.live.imgs[i]) || old.live.imgs[i].start >= (int64_t)n) return false;
++            size_t images_in_prefix = 0;
++            for (const auto& image : meta.live.imgs) if (image.start < (int64_t)n) ++images_in_prefix;
++            return images_in_prefix == old.live.imgs.size();
++        };
++        for (size_t i = entries_.size(); i-- > 0;)
++            if (exact_prefix_lineage(entries_[i])) drop_locked(i);
++        entries_.push_back(std::move(e));
++        while (budget_.over() && entries_.size() > 1) {
++            const size_t victim = lru_locked();
++            if (victim == SIZE_MAX) break;
++            drop_locked(victim);
++        }
++        if (serial_out) *serial_out = serial;
++        return true;
++    }
++
+diff --git a/engine/src/nemochonk/CMakeLists.txt b/engine/src/nemochonk/CMakeLists.txt
+index 579245a87..3e3cc8908 100644
+--- a/engine/src/nemochonk/CMakeLists.txt
++++ b/engine/src/nemochonk/CMakeLists.txt
+@@ -228 +228 @@ endif()
+-add_executable(ncx ncx/ncx_main.cu ncx/ncx_c2_step.cu ncx/ncx_c2_dsa_pp.cu ncx/ncx_peer.cu $<TARGET_OBJECTS:ncx_kern> ncx/ncx_vision.cu ncx/ncx_vision_cpu.cpp ncx/ncx_vision_img.cpp)
++add_executable(ncx ncx/ncx_main.cu ncx/ncx_c2_step.cu ncx/ncx_c2_dsa_pp.cu ncx/ncx_peer.cu $<TARGET_OBJECTS:ncx_kern> ncx/ncx_vision.cu ncx/ncx_vision_cpu.cpp ncx/ncx_vision_img.cpp ${_engine_root}/src/core/conversation_file.cpp)
+@@ -230 +230 @@ target_include_directories(ncx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ncx ${_engine
+-target_link_libraries(ncx PRIVATE nemochonk_core ncx_zstd ${CMAKE_DL_LIBS})
++target_link_libraries(ncx PRIVATE nemochonk_core ncx_zstd Threads::Threads ${CMAKE_DL_LIBS})
+diff --git a/engine/src/nemochonk/ncx/ncx_main.cu b/engine/src/nemochonk/ncx/ncx_main.cu
+index 9a5012d5e..c5a2e2acf 100644
+--- a/engine/src/nemochonk/ncx/ncx_main.cu
++++ b/engine/src/nemochonk/ncx/ncx_main.cu
+@@ -29,0 +30,2 @@
++#include "strata/core/conversation_file.hpp"
++#include "strata/core/conversation_spill.hpp"
+@@ -35,0 +38 @@
++#include <array>
+@@ -5950,0 +5954,3 @@ int main(int argc, char** argv) {
++    bool conv_spill_persist_arg = false;
++    std::string conv_spill_dir_arg;
++    int conv_spill_mib_arg = 0, conv_spill_min_free_mib_arg = 4096, conv_spill_min_tokens_arg = 1024;
+@@ -6020,0 +6027,5 @@ int main(int argc, char** argv) {
++        else if (a == "--conversation-spill-persist") conv_spill_persist_arg = true;
++        else if (a == "--conversation-spill-dir") conv_spill_dir_arg = nx();
++        else if (a == "--conversation-spill-mib") conv_spill_mib_arg = std::atoi(nx().c_str());
++        else if (a == "--conversation-spill-min-free-mib") conv_spill_min_free_mib_arg = std::atoi(nx().c_str());
++        else if (a == "--conversation-spill-min-tokens") conv_spill_min_tokens_arg = std::atoi(nx().c_str());
+@@ -6186,0 +6198,4 @@ int main(int argc, char** argv) {
++        if (conv_spill_persist_arg && (conv_spill_dir_arg.empty() || conv_spill_mib_arg <= 0 || conv_spill_min_free_mib_arg < 0 || conv_spill_min_tokens_arg < 16)) {
++            std::fprintf(stderr, "[ncx] persistent conversation cache needs --conversation-spill-dir, positive --conversation-spill-mib, and valid floor/min-tokens\n");
++            return 2;
++        }
+@@ -6196 +6211,3 @@ int main(int argc, char** argv) {
+-                             conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg);
++                             conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg,
++                             conv_spill_persist_arg, conv_spill_dir_arg, conv_spill_mib_arg,
++                             conv_spill_min_free_mib_arg, conv_spill_min_tokens_arg, model, vision_pack, vision_mode);
+diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
+index 2abdac2eb..0a8d00fe2 100644
+--- a/engine/src/nemochonk/ncx/ncx_serve.inc
++++ b/engine/src/nemochonk/ncx/ncx_serve.inc
+@@ -284,0 +285,149 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
++static uint64_t ncx_image_key(uint64_t hash, uint64_t bytes) {
++    // Session files carry one 64-bit image key plus its token position. Fold the original byte count into the
++    // content hash so equal prefixes also require the exact image length.
++    if (bytes == 0) return hash;  // already folded when restored from a session file
++    uint64_t x = hash ^ (bytes + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2));
++    x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ull; x ^= x >> 27; x *= 0x94d049bb133111ebull; x ^= x >> 31;
++    return x;
++}
++
++static std::vector<strata::core::ConversationImageKey> ncx_session_images(const std::vector<int>& toks,
++                                                                           const std::vector<NcxImgSig>& imgs) {
++    std::vector<strata::core::ConversationImageKey> out;
++    out.reserve(imgs.size());
++    size_t scan = 0;
++    for (const auto& im : imgs) {
++        while (scan < toks.size() && toks[scan] != 10) ++scan;  // [IMG]
++        if (scan >= toks.size() || im.n_tokens <= 0) return {};
++        out.push_back({(int64_t)scan, ncx_image_key(im.hash, im.bytes)});
++        int found = 0;
++        while (scan < toks.size() && found < im.n_tokens) if (toks[scan++] == 10) ++found;
++        if (found != im.n_tokens) return {};
++    }
++    return out;
++}
++
++static bool ncx_runtime_images(const std::vector<int>& toks, const std::vector<strata::core::ConversationImageKey>& keys,
++                               std::vector<NcxImgSig>& out) {
++    out.clear();
++    for (size_t i = 0; i < keys.size(); ++i) {
++        const int64_t start = keys[i].start;
++        const int64_t end = i + 1 < keys.size() ? keys[i + 1].start : (int64_t)toks.size();
++        if (start < 0 || end <= start || end > (int64_t)toks.size() || toks[(size_t)start] != 10) return false;
++        int n = 0;
++        for (int64_t j = start; j < end; ++j) if (toks[(size_t)j] == 10) ++n;
++        if (n <= 0) return false;
++        out.push_back({keys[i].hash, 0, n});
++    }
++    return true;
++}
++
++static strata::core::ConversationCheckpoint ncx_saved_checkpoint(const NcxCkpt& c) {
++    strata::core::ConversationCheckpoint out;
++    out.ids.assign(c.toks.begin(), c.toks.end());
++    out.imgs = ncx_session_images(c.toks, c.imgs);
++    out.gdn = c.blob;
++    if (!c.hprev.empty()) {
++        out.ple.resize(c.hprev.size() * sizeof(uint16_t));
++        std::memcpy(out.ple.data(), c.hprev.data(), out.ple.size());
++    }
++    if (c.mtp_ok) out.dead.push_back(1);  // NCX's MTP-valid marker; the session geometry carries the ring positions.
++    out.used = c.used;
++    return out;
++}
++
++static bool ncx_runtime_checkpoint(const strata::core::ConversationCheckpoint& c, NcxCkpt& out) {
++    if (c.ids.empty() || c.gdn.empty() || c.ple.size() % sizeof(uint16_t) != 0) return false;
++    out.toks.assign(c.ids.begin(), c.ids.end());
++    if (!ncx_runtime_images(out.toks, c.imgs, out.imgs)) return false;
++    out.blob = c.gdn;
++    out.hprev.resize(c.ple.size() / sizeof(uint16_t));
++    if (!c.ple.empty()) std::memcpy(out.hprev.data(), c.ple.data(), c.ple.size());
++    out.mtp_ok = !c.dead.empty() && c.dead[0] == 1;
++    out.used = c.used;
++    return true;
++}
++
++static bool ncx_disk_checkpoint_matches(const strata::core::ConversationCheckpoint& c, const std::vector<int>& ids,
++                                        const std::vector<uint64_t>& req_img_h, size_t& tokens) {
++    const size_t n = c.ids.size();
++    if (n < 16 || n >= ids.size() || c.imgs.size() > req_img_h.size()) return false;
++    for (size_t i = 0; i < n; ++i) if ((int64_t)c.ids[i] != (int64_t)ids[i]) return false;
++    for (size_t i = 0; i < c.imgs.size(); ++i) if (c.imgs[i].hash != req_img_h[i]) return false;
++    tokens = n;
++    return true;
++}
++
++static bool ncx_saved_match_checkpoint(const strata::core::SavedConversation& saved, const std::vector<int>& ids,
++                                       const std::vector<uint64_t>& req_img_h, NcxCkpt& out) {
++    const strata::core::ConversationCheckpoint* best = nullptr;
++    size_t best_n = 0;
++    auto consider = [&](const strata::core::ConversationCheckpoint& c) {
++        size_t n = 0;
++        if (ncx_disk_checkpoint_matches(c, ids, req_img_h, n) && n > best_n) { best = &c; best_n = n; }
++    };
++    consider(saved.live);
++    for (const auto& c : saved.checkpoints) consider(c);
++    return best && ncx_runtime_checkpoint(*best, out);
++}
++
++static bool ncx_park_restore_saved(Engine& e, const strata::core::SavedConversation& p, const NcxCkpt& ck,
++                                   size_t& h2d_bytes) {
++    const int pc = (int)ck.toks.size();
++    size_t n_dsa = 0;
++    for (const auto& l : e.L) if (l.mixer == 2) ++n_dsa;
++    const size_t want_kv = n_dsa + (e.mtp.loaded ? 1 : 0);
++    if (pc <= 0 || p.live.ids.empty() || p.kv.size() != want_kv || p.live.ids.size() > (size_t)e.max_ctx) return false;
++    size_t n_gdp = 0;
++    for (const auto& l : e.L) if (l.mixer == 1) ++n_gdp;
++    if (ck.blob.size() != ncx_ckpt_layer_bytes() * n_gdp ||
++        (e.mtp.loaded && ck.mtp_ok && ck.hprev.size() != (size_t)H)) return false;
++    const size_t saved_len = p.live.ids.size();
++    const size_t kv_rb = nc_kv_row_bytes(ATT_HD, e.kv_type);
++    size_t check_i = 0;
++    for (const auto& l : e.L) {
++        if (l.mixer != 2) continue;
++        const auto& kv = p.kv[check_i++];
++        if (kv.k.size() != saved_len * kv_rb || kv.v.size() != saved_len * kv_rb ||
++            kv.pooled.size() != saved_len * (size_t)IDX_HD * 2) return false;
++    }
++    if (e.mtp.loaded && ck.mtp_ok) {
++        const auto& kv = p.kv[check_i];
++        const size_t w = (size_t)e.mtp.W_mtp;
++        if (kv.k.size() != w * ATT_HD || kv.v.size() != w * ATT_HD ||
++            kv.k_scale.size() != w * sizeof(float) || kv.v_scale.size() != w * sizeof(float)) return false;
++    }
++    e.reset();
++    e.mtp.reset_ring(0);
++    if (e.kv_elastic && !e.ensure_kv_for(pc)) {
++        std::fprintf(stderr, "[ncx] disk-conv: KV allocation refused for %d tokens; using prompt prefill\n", pc);
++        return false;
++    }
++    e.kv_ensure(pc);
++    const size_t copy_k = (size_t)pc * kv_rb;
++    const size_t copy_i = (size_t)pc * IDX_HD * 2;
++    h2d_bytes = 0;
++    size_t ki = 0;
++    for (auto& l : e.L) {
++        if (l.mixer != 2) continue;
++        const auto& kv = p.kv[ki++];
++        CK(cudaMemcpyAsync(l.dsa.kc, kv.k.data(), copy_k, cudaMemcpyHostToDevice, e.st));
++        CK(cudaMemcpyAsync(l.dsa.vc, kv.v.data(), copy_k, cudaMemcpyHostToDevice, e.st));
++        CK(cudaMemcpyAsync(l.dsa.ikc, kv.pooled.data(), copy_i, cudaMemcpyHostToDevice, e.st));
++        h2d_bytes += copy_k * 2 + copy_i;
++    }
++    if (e.mtp.loaded && ck.mtp_ok) {
++        const auto& kv = p.kv[ki];
++        CK(cudaMemcpyAsync(e.mtp.kc_i8, kv.k.data(), kv.k.size(), cudaMemcpyHostToDevice, e.st));
++        CK(cudaMemcpyAsync(e.mtp.vc_i8, kv.v.data(), kv.v.size(), cudaMemcpyHostToDevice, e.st));
++        CK(cudaMemcpyAsync(e.mtp.ks_f32, kv.k_scale.data(), kv.k_scale.size(), cudaMemcpyHostToDevice, e.st));
++        CK(cudaMemcpyAsync(e.mtp.vs_f32, kv.v_scale.data(), kv.v_scale.size(), cudaMemcpyHostToDevice, e.st));
++        e.mtp.mpos_lo = (int)p.geometry[10];
++        e.mtp.ring_max_written = (int)p.geometry[11];
++        h2d_bytes += kv.k.size() + kv.v.size() + kv.k_scale.size() + kv.v_scale.size();
++    }
++    ncx_ckpt_restore(e, ck);
++    h2d_bytes += ck.blob.size() + (ck.mtp_ok ? ck.hprev.size() * sizeof(uint16_t) : 0);
++    return true;
++}
++
+@@ -505 +654,4 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-                         int conv_cache_mib = 0, int conv_cache_slots = 12, int conv_min_tokens = 1024) {
++                         int conv_cache_mib, int conv_cache_slots, int conv_min_tokens,
++                         bool spill_persist, const std::string& spill_dir, int spill_mib, int spill_min_free_mib,
++                         int spill_min_tokens, const std::string& model_path, const std::string& vision_path,
++                         const std::string& vision_mode) {
+@@ -539,0 +692,79 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
++    strata::core::ConversationSpill disk_spill;
++    strata::core::SessionFileIdentity disk_id{};
++    strata::core::SessionReadLimits disk_read_limits;
++    const uint64_t disk_cap_bytes = spill_mib > 0 ? (uint64_t)spill_mib * 1048576ull : 0;
++    const uint64_t disk_free_floor_bytes = spill_min_free_mib > 0 ? (uint64_t)spill_min_free_mib * 1048576ull : 0;
++    const int disk_min_tokens = std::max(16, spill_min_tokens);
++    bool disk_on = false;
++    size_t disk_adopted = 0;
++    std::array<int64_t, 18> disk_geometry{};
++    size_t disk_dsa_layers = 0;
++    for (const auto& l : e.L) if (l.mixer == 2) ++disk_dsa_layers;
++    disk_geometry[0] = e.max_ctx;
++    disk_geometry[1] = (int64_t)e.kv_type;
++    disk_geometry[2] = ATT_HD;
++    disk_geometry[3] = IDX_HD;
++    disk_geometry[4] = H;
++    disk_geometry[5] = (int64_t)disk_dsa_layers;
++    disk_geometry[6] = e.mtp.loaded ? e.mtp.W_mtp : 0;
++    disk_geometry[7] = 1;  // NCX persistent session schema version
++    disk_geometry[8] = e.mtp.loaded ? 1 : 0;
++    if (spill_persist && prefix_cache && disk_cap_bytes > 0) {
++        std::vector<strata::core::SessionModelFile> files{{"c2-base", model_path, false}};
++        if (vis) files.push_back({"vision", vision_path, false});
++        std::string why;
++        bool identity_ok = !files.empty() && strata::core::session_model_fingerprint(files, disk_id.model, why);
++        if (identity_ok) {
++            strata::core::SessionConfig cfg;
++            cfg.engine_version = std::string("ncx-c2-persist-v1/") + NCX_VERSION + "/77e9195b9e97b997fec0693a8ef51cb1fdebe6f5";
++            cfg.backend = "cuda";
++            cfg.kv = nc_kv_type_name(e.kv_type);
++            cfg.max_context = e.max_ctx;
++            cfg.mtp_window = e.mtp.loaded ? e.mtp.W_mtp : 0;
++            cfg.switches = {{"ncx-session-schema", 1}, {"hidden", H}, {"attention-heads", ATT_HEADS},
++                            {"attention-head-dim", ATT_HD}, {"indexer-dim", IDX_HD},
++                            {"vision", vis ? 1 : 0}, {"vision-cpu", vis && vision_mode == "cpu" ? 1 : 0}};
++            disk_id.config = strata::core::session_config_fingerprint(cfg);
++            size_t cleaned = 0;
++            identity_ok = disk_spill.open(spill_dir, disk_cap_bytes, why, &cleaned, &disk_id, &disk_adopted);
++            disk_on = identity_ok && disk_spill.persistent();
++            if (identity_ok && !disk_spill.persistent()) {
++                why = "the persistent folder lock is held; this process opened only a temporary cache";
++                disk_spill.close();
++            }
++            if (disk_on) {
++                disk_read_limits.max_file_bytes = disk_cap_bytes;
++                disk_read_limits.max_tokens = (uint64_t)e.max_ctx;
++                disk_read_limits.max_checkpoints = (uint64_t)std::max(1, max_ckpts) + 1;
++                disk_read_limits.max_kv_layers = disk_dsa_layers + (e.mtp.loaded ? 1 : 0);
++                disk_read_limits.geometry = disk_geometry;
++                disk_read_limits.layer_range = std::pair<int64_t, int64_t>{0, (int64_t)e.L.size()};
++                disk_read_limits.max_state_bytes = {ncx_ckpt_layer_bytes() * 32ull, (uint64_t)H * 2ull,
++                                                    0, 1, 0};
++                const size_t dsa_kv_rb = nc_kv_row_bytes(ATT_HD, e.kv_type);
++                for (size_t i = 0; i < disk_dsa_layers; ++i)
++                    disk_read_limits.max_kv_bytes.push_back({(uint64_t)e.max_ctx * dsa_kv_rb,
++                                                             (uint64_t)e.max_ctx * dsa_kv_rb, 0, 0,
++                                                             (uint64_t)e.max_ctx * IDX_HD * 2ull});
++                if (e.mtp.loaded)
++                    disk_read_limits.max_kv_bytes.push_back({(uint64_t)e.mtp.W_mtp * ATT_HD,
++                                                             (uint64_t)e.mtp.W_mtp * ATT_HD,
++                                                             (uint64_t)e.mtp.W_mtp * sizeof(float),
++                                                             (uint64_t)e.mtp.W_mtp * sizeof(float), 0});
++                const double keep_gib = std::getenv("NCX_RAM_KEEP_GIB") ? std::max(0.0, std::atof(std::getenv("NCX_RAM_KEEP_GIB"))) : 6.0;
++                disk_read_limits.admit = [keep_gib](uint64_t need, std::string& reason) {
++                    const uint64_t avail = (uint64_t)std::max(0.0, ncx_host_avail_bytes());
++                    const uint64_t keep = (uint64_t)(keep_gib * 1073741824.0);
++                    if (need > avail || avail - need < keep) {
++                        reason = "would violate the NCX RAM keep floor; the disk checkpoint remains available";
++                        return false;
++                    }
++                    return true;
++                };
++                std::fprintf(stderr, "[ncx] disk-conv: persistent cache ready; adopted=%zu files=%zu used=%.1f/%.0f MiB min-free=%d MiB dir=%s\n",
++                             disk_adopted, disk_spill.size(), disk_spill.bytes() / 1048576.0, spill_mib,
++                             spill_min_free_mib, disk_spill.dir().string().c_str());
++            }
++        }
++        if (!disk_on) std::fprintf(stderr, "[ncx] disk-conv: disabled (safe fallback to prompt prefill): %s\n", why.empty() ? "identity unavailable" : why.c_str());
++    }
+@@ -542 +773 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-                "expert_cache_mib=%d mtp=%d images=%d prefix_cache=%d conversation_cache_mib=%d conversation_cache_slots=%d\n",
++                "expert_cache_mib=%d mtp=%d images=%d prefix_cache=%d conversation_cache_mib=%d conversation_cache_slots=%d disk_conversation_cache_mib=%d\n",
+@@ -545 +776 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-                conv_on ? conv_cache_mib : 0, conv_on ? conv_cache_slots : 0);
++                conv_on ? conv_cache_mib : 0, conv_on ? conv_cache_slots : 0, disk_on ? spill_mib : 0);
+@@ -657,0 +889,84 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
++    auto persist_live = [&]() {
++        if (!disk_on || e.pos < disk_min_tokens || live.size() < (size_t)e.pos) return;
++        std::vector<NcxImgSig> current_imgs;
++        if (!imgs_at_pos((size_t)e.pos, current_imgs)) return;
++        NcxCkpt end;
++        bool have_end = false;
++        for (const auto& c : cks) {
++            if (c.toks.size() == (size_t)e.pos && ncx_lcp(c.toks, live, c.toks.size()) == c.toks.size() &&
++                ncx_imgs_match_live(c.imgs, current_imgs)) { end = c; have_end = true; break; }
++        }
++        if (!have_end) {
++            end.toks.assign(live.begin(), live.begin() + e.pos);
++            end.imgs = current_imgs;
++            ncx_ckpt_save(e, end);
++        }
++        strata::core::SavedConversation meta;
++        meta.geometry = disk_geometry;
++        meta.layer_lo = 0;
++        meta.layer_hi = (int64_t)e.L.size();
++        meta.live = ncx_saved_checkpoint(end);
++        for (const auto& c : cks) {
++            if (c.toks.size() < 16 || c.toks.size() >= (size_t)e.pos ||
++                ncx_lcp(c.toks, live, c.toks.size()) != c.toks.size() || !ncx_imgs_match_live(c.imgs, current_imgs)) continue;
++            auto saved = ncx_saved_checkpoint(c);
++            if (!c.imgs.empty() && saved.imgs.empty()) return;
++            meta.checkpoints.push_back(std::move(saved));
++        }
++        if (!end.imgs.empty() && meta.live.imgs.empty()) return;
++        const size_t kv_rb = nc_kv_row_bytes(ATT_HD, e.kv_type);
++        std::vector<strata::core::SessionKvSource> sources;
++        sources.reserve(disk_dsa_layers + (e.mtp.loaded ? 1 : 0));
++        auto source_for = [&](const std::array<const uint8_t*, 5>& ptrs, const std::array<size_t, 5>& sizes,
++                              int format, int64_t cells, int64_t heads, int64_t head_dim, int64_t idx_dim) {
++            strata::core::SessionKvSource src;
++            src.format = format; src.cells = cells; src.heads = heads; src.head_dim = head_dim; src.idx_dim = idx_dim;
++            src.sizes = sizes;
++            auto read_error = std::make_shared<std::string>();
++            src.read = [ptrs, sizes, read_error](size_t part, size_t offset, void* dst, size_t n) {
++                if (part >= ptrs.size() || !ptrs[part] || offset > sizes[part] || n > sizes[part] - offset) {
++                    *read_error = "invalid NCX K/V source range";
++                    return false;
++                }
++                const cudaError_t ce = cudaMemcpy(dst, ptrs[part] + offset, n, cudaMemcpyDeviceToHost);
++                if (ce != cudaSuccess) { *read_error = cudaGetErrorString(ce); return false; }
++                return true;
++            };
++            src.error = [read_error]() { return *read_error; };
++            sources.push_back(std::move(src));
++        };
++        CK(cudaStreamSynchronize(e.st));
++        for (const auto& l : e.L) {
++            if (l.mixer != 2) continue;
++            const size_t kb = (size_t)e.pos * kv_rb;
++            const size_t ib = (size_t)e.pos * IDX_HD * 2;
++            source_for({(const uint8_t*)l.dsa.kc, (const uint8_t*)l.dsa.vc, nullptr, nullptr, (const uint8_t*)l.dsa.ikc},
++                       {kb, kb, 0, 0, ib}, (int)e.kv_type, e.pos, ATT_HEADS, ATT_HD, IDX_HD);
++        }
++        if (e.mtp.loaded && e.mtp.kc_i8 && e.mtp.W_mtp > 0) {
++            const size_t kb = (size_t)e.mtp.W_mtp * ATT_HD;
++            const size_t sb = (size_t)e.mtp.W_mtp * sizeof(float);
++            source_for({(const uint8_t*)e.mtp.kc_i8, (const uint8_t*)e.mtp.vc_i8,
++                        (const uint8_t*)e.mtp.ks_f32, (const uint8_t*)e.mtp.vs_f32, nullptr},
++                       {kb, kb, sb, sb, 0}, 1, e.mtp.W_mtp, ATT_HEADS, 1, 0);
++            meta.geometry[10] = e.mtp.mpos_lo;
++            meta.geometry[11] = e.mtp.ring_max_written;
++        }
++        strata::core::SessionWriteOptions write_options;
++        write_options.min_free_bytes = disk_free_floor_bytes;
++        write_options.durable = true;
++        std::string error;
++        uint64_t serial = 0;
++        const double t0 = now_s();
++        const bool ok = disk_spill.put_streamed(meta, sources, disk_id, error, &serial, write_options);
++        if (!ok) {
++            std::fprintf(stderr, "[ncx] disk-conv: save skipped at %d tokens (%s); prior checkpoints kept\n", e.pos,
++                         error.empty() ? "write failed" : error.c_str());
++            return;
++        }
++        const auto entry = disk_spill.find(serial);
++        std::fprintf(stderr, "[ncx] disk-conv: saved %d tokens (%zu checkpoints, %.1f MiB) in %.1f ms; files=%zu used=%.1f/%.0f MiB\n",
++                     e.pos, meta.checkpoints.size(), entry ? entry->bytes / 1048576.0 : 0.0,
++                     (now_s() - t0) * 1000.0, disk_spill.size(), disk_spill.bytes() / 1048576.0, spill_mib);
++    };
++
+@@ -737,0 +1053,3 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
++                } else {
++                    req_img_h[k] = ncx_image_key(req_img_h[k], req_img_b[k]);
++                    req_img_b[k] = 0;
+@@ -765 +1083,45 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-        const NcxCkpt* chosen = use_parked ? best_parked_ckpt : best;
++        NcxCkpt disk_ckpt;
++        strata::core::SavedConversation disk_saved;
++        bool use_disk = false;
++        size_t disk_h2d_bytes = 0;
++        double disk_restore_ms = 0.0;
++        size_t disk_match_tokens = 0;
++        uint64_t disk_match_serial = 0;
++        if (disk_on && prefix_cache) {
++            size_t current_best = best ? best->toks.size() : 0;
++            if (use_parked) current_best = std::max(current_best, best_parked_ckpt->toks.size());
++            for (size_t pi = 0; pi < disk_spill.size(); ++pi) {
++                const auto entry = disk_spill.entry(pi);
++                auto consider_disk = [&](const strata::core::ConversationCheckpoint& c) {
++                    size_t n = 0;
++                    if (ncx_disk_checkpoint_matches(c, ids, req_img_h, n) && n > disk_match_tokens) {
++                        disk_match_tokens = n;
++                        disk_match_serial = entry.serial;
++                    }
++                };
++                consider_disk(entry.live);
++                for (const auto& c : entry.checkpoints) consider_disk(c);
++            }
++            if (disk_match_tokens > current_best && disk_match_serial != 0) {
++                std::string read_error;
++                bool ram_short = false;
++                const double tr0 = now_s();
++                if (disk_spill.take_serial(disk_match_serial, disk_id, disk_read_limits, disk_saved, read_error, &ram_short) &&
++                    ncx_saved_match_checkpoint(disk_saved, ids, req_img_h, disk_ckpt)) {
++                    const auto entry = disk_spill.find(disk_match_serial);
++                    if (ncx_park_restore_saved(e, disk_saved, disk_ckpt, disk_h2d_bytes)) {
++                        use_disk = true;
++                        disk_restore_ms = (now_s() - tr0) * 1000.0;
++                        std::fprintf(stderr, "[ncx] disk-conv: read %zu tokens (%zu MiB file) and restored %.1f MiB H2D in %.1f ms%s\n",
++                                     disk_ckpt.toks.size(), entry ? entry->bytes / 1048576 : 0,
++                                     disk_h2d_bytes / 1048576.0, disk_restore_ms, ram_short ? "" : "");
++                        std::vector<strata::core::ConversationKv>().swap(disk_saved.kv);
++                    } else {
++                        std::fprintf(stderr, "[ncx] disk-conv: geometry/KV restore refused; using normal prefix/prefill\n");
++                    }
++                } else if (!read_error.empty()) {
++                    std::fprintf(stderr, "[ncx] disk-conv: restore skipped (%s); using normal prefix/prefill\n", read_error.c_str());
++                }
++            }
++        }
++        const NcxCkpt* chosen = use_disk ? &disk_ckpt : (use_parked ? best_parked_ckpt : best);
+@@ -799 +1161 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-                new_live_imgs.push_back(NcxImgSig{req_img_h[k], req_img_b[k], nt});
++                new_live_imgs.push_back(NcxImgSig{req_img_h[k], 0, nt});
+@@ -818 +1180,25 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-        if (use_parked) {
++        if (use_disk) {
++            if (!disk_ckpt.mtp_ok) mtp_live = false;
++            have_prev = true;
++            reused = (int)disk_ckpt.toks.size();
++            live = disk_ckpt.toks;
++            live_imgs = new_live_imgs;
++            cks.clear();
++            auto retain_saved_ckpt = [&](strata::core::ConversationCheckpoint& saved) {
++                if (saved.ids.size() > (size_t)reused) return;
++                for (size_t i = 0; i < saved.ids.size(); ++i) if ((int64_t)saved.ids[i] != (int64_t)live[i]) return;
++                NcxCkpt c;
++                if (!ncx_runtime_checkpoint(saved, c) || !ncx_imgs_match_live(c.imgs, live_imgs)) return;
++                c.used = ++clock;
++                cks.push_back(std::move(c));
++            };
++            retain_saved_ckpt(disk_saved.live);
++            for (auto& c : disk_saved.checkpoints) retain_saved_ckpt(c);
++            while ((int)cks.size() > max_ckpts) {
++                size_t v = 0;
++                for (size_t i = 1; i < cks.size(); ++i) if (cks[i].toks.size() < cks[v].toks.size()) v = i;
++                cks.erase(cks.begin() + (long)v);
++            }
++            std::printf("RESUME %d\n", reused);
++            std::fprintf(stderr, "[ncx] disk-conv: H2D restore %.1f MiB in %.1f ms\n", disk_h2d_bytes / 1048576.0, disk_restore_ms);
++        } else if (use_parked) {
+@@ -991,0 +1378 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
++            persist_live();
+@@ -999,0 +1387 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
++            persist_live();
+@@ -1129,0 +1518 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
++        persist_live();
