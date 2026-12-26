@@ -52,7 +52,7 @@ data:
                 "high": "high",
                 "xhigh": "max"
               },
-              "input": ["text"],
+              "input": ["text", "image"],
               "contextWindow": 262144,
               "maxTokens": 32768,
               "cost": {

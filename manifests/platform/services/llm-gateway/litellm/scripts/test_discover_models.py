@@ -32,6 +32,7 @@ class LiteLLMModelConfig(unittest.TestCase):
             [item["model_info"]["max_output_tokens"] for item in models],
             [MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS],
         )
+        self.assertTrue(all(item["model_info"]["supports_vision"] for item in models))
         self.assertEqual(MAX_OUTPUT_TOKENS, 32768)
 
     def test_discovery_requires_canonical_c2_id_then_keeps_legacy_alias(self):

@@ -66,6 +66,7 @@ def build_config(model_ids: list[str]) -> dict:
                 "mode": "chat",
                 "max_input_tokens": MAX_INPUT_TOKENS,
                 "max_output_tokens": MAX_OUTPUT_TOKENS,
+                "supports_vision": True,
             },
         }
         for model_id in model_ids
