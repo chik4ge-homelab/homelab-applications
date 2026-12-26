@@ -34,7 +34,7 @@ spec:
           effect: PreferNoSchedule
       initContainers:
         - name: verify-c2-lite-model
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:4f78740ca962427e6f7bd77684b752ec1ba79ba938fbabdb69eaa44107e06a0e
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:515ae2d234179d09f1ab6b0e6e20723a0e90d02e00c50f8a8dfecf229bef4ecc
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
@@ -82,7 +82,7 @@ spec:
               readOnly: true
       containers:
         - name: strata-c2-lite
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:4f78740ca962427e6f7bd77684b752ec1ba79ba938fbabdb69eaa44107e06a0e
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:515ae2d234179d09f1ab6b0e6e20723a0e90d02e00c50f8a8dfecf229bef4ecc
           imagePullPolicy: IfNotPresent
           command:
             - /opt/strata/terminal/python/bin/python3
