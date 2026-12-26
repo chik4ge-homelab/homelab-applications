@@ -7,7 +7,8 @@ import urllib.request
 
 
 UPSTREAM_MODELS_URL = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1/models"
-UPSTREAM_MODEL_ID = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
+UPSTREAM_MODEL_ID = "c2-lite"
+LEGACY_MODEL_ALIAS = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
 UPSTREAM_API_BASE = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1"
 JULIA_API_BASE = "http://julia-systemone-api.llm-gateway.svc.cluster.local:8080/v1"
 JULIA_API_KEY_PLACEHOLDER = "systemone-only-no-chat-endpoint"
@@ -16,7 +17,7 @@ EMBEDDING_API_KEY_PLACEHOLDER = "embeddinggemma-no-auth"
 EMBEDDING_PASS_THROUGH_PATH = "/v1/embeddinggemma/embeddings"
 CONFIG_PATH = os.environ.get("LITELLM_CONFIG_PATH", "/runtime/config.yaml")
 CONTEXT_WINDOW = 262144
-MAX_OUTPUT_TOKENS = 65536
+MAX_OUTPUT_TOKENS = 32768
 MAX_INPUT_TOKENS = CONTEXT_WINDOW - 32
 
 
@@ -37,18 +38,19 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
             ]
             if UPSTREAM_MODEL_ID in model_ids:
-                return [UPSTREAM_MODEL_ID]
+                # Keep the previous external name working until LiteLLM usage can be audited.
+                return [UPSTREAM_MODEL_ID, LEGACY_MODEL_ALIAS]
         except (OSError, ValueError, urllib.error.URLError):
             pass
         time.sleep(3)
 
     if allow_empty:
         print(
-            "Qwen4 model discovery timed out; continuing with the configured model",
+            "C2 Lite model discovery timed out; continuing with the configured model",
             file=sys.stderr,
         )
         return []
-    raise RuntimeError("Qwen4 upstream model discovery failed")
+    raise RuntimeError("C2 Lite upstream model discovery failed")
 
 
 def build_config(model_ids: list[str]) -> dict:
