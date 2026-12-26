@@ -30,7 +30,7 @@
     "--conversation-cache-slots", "1",
     "--conversation-spill-persist",
     "--conversation-spill-dir", "/data/Strata-data/models/c2-lite/conversation-cache",
-    "--conversation-spill-mib", "8192",
+    "--conversation-spill-mib", "24576",
     "--conversation-spill-min-free-mib", "4096",
     "--conversation-spill-min-tokens", "1024"
   ],

@@ -27,7 +27,7 @@ Pi's levels map to C2 as `off` → `none`, `minimal`/`low` → `low`,
 
 Persistent disk conversation checkpoints use the C2-native `ncx` K/V state
 writer, not a text-only prompt cache. The cache is under
-`/data/Strata-data/models/c2-lite/conversation-cache`, capped at 8 GiB, and
+`/data/Strata-data/models/c2-lite/conversation-cache`, capped at 24 GiB, and
 keeps at least 4 GiB free on the PVC. It is keyed by the base model and vision
 pack fingerprints, engine version, KV type, context, vision mode, and state
 geometry. A successful longer request atomically publishes its state before
@@ -37,9 +37,11 @@ separate entries. Restores that would breach the 6 GiB runtime RAM keep floor
 fall back to normal prefill. This is single-process, one-request-at-a-time
 storage; it does not promise concurrent sessions.
 
-The cache can hold approximately three full 256K BF16 K/V snapshots at the
-configured cap, subject to actual checkpoint geometry and free space. Each
-full snapshot is about 2.5 GiB for this model. Saves happen after a response
+The cache can hold approximately eight full 256K BF16 K/V snapshots at the
+configured cap, subject to actual checkpoint geometry and free space. Full
+snapshots are roughly 2.8 GiB on this deployment. A checkpoint replacement
+temporarily needs space for the new file while the previous file remains
+available. Saves happen after a response
 has been flushed, so the next queued request can wait for the disk write. The
 cache is new and model-specific; it does not remove or rewrite existing model
 files or other checkpoint data.
