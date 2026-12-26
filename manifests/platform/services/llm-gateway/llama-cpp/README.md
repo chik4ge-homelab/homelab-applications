@@ -20,10 +20,9 @@ must be checked after rollout.
 
 Pi is configured for `c2-lite` with text input, a 262,144-token context, and a
 32,768-token output limit; its provider advertises support for reasoning effort.
-The pinned C2 source maps `off` to no thinking, `minimal`/`low` to `low`,
-`medium`/`high` to `high`, and `xhigh` to `max`. The run-config default remains
-`high` for clients that omit the setting. Whether Pi's deployed build sends
-each requested effort through LiteLLM still needs an end-to-end check.
+Pi's levels map to C2 as `off` → `none`, `minimal`/`low` → `low`,
+`medium`/`high` → `high`, and `xhigh` → `max`. The run-config default remains
+`high` for clients that omit the setting.
 
 Persistent disk conversation checkpoints are not enabled by this run config:
 it does not pass `--conversation-spill-persist` or an idle-persist option. The

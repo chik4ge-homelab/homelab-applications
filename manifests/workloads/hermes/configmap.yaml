@@ -44,6 +44,14 @@ data:
               "id": "c2-lite",
               "name": "C2 Lite 95B A7B",
               "reasoning": true,
+              "thinkingLevelMap": {
+                "off": "none",
+                "minimal": "low",
+                "low": "low",
+                "medium": "high",
+                "high": "high",
+                "xhigh": "max"
+              },
               "input": ["text"],
               "contextWindow": 262144,
               "maxTokens": 32768,
