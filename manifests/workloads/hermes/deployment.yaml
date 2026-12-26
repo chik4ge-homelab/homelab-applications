@@ -14,6 +14,7 @@ spec:
   template:
     metadata:
       annotations:
+        checksum/hermes-config: "cef83267a74a33a07942539174e6c829a92fa41957554c799471e58e273a9e5d"
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
         config.chik4ge.me/pi-session-affinity: "v1"
       labels:
