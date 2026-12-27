@@ -3,6 +3,8 @@ kind: Kustomization
 resources:
   - c2-lite-model-download-job.yaml
   - c2-lite-vision-download-job.yaml
+  - c2-lite-local-cache-pv.yaml
+  - c2-lite-local-cache-pvc.yaml
   - mistral5-xxs-model-pvc.yaml
   - deployment.yaml
   - externalsecret.yaml

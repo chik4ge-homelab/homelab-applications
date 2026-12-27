@@ -80,6 +80,56 @@ spec:
             - name: c2-lite-tokenizer-tools
               mountPath: /opt/c2-lite-tools
               readOnly: true
+        - name: seed-c2-local-cache
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              set -eu
+              src=/data/Strata-data/models/c2-lite/conversation-cache
+              root=/c2-local-cache/llm-gateway/c2-lite-spill
+              dst="$root/conversation-cache"
+              tmp="$root/.conversation-cache.importing"
+              if [ -d "$dst" ]; then
+                echo 'Local C2 checkpoint directory already exists; keeping it.'
+                exit 0
+              fi
+              if [ -e "$dst" ]; then
+                echo 'Local C2 checkpoint path exists but is not a directory; refusing to replace it.' >&2
+                exit 1
+              fi
+              mkdir -p "$root"
+              rm -rf "$tmp"
+              mkdir -p "$tmp"
+              if [ -d "$src" ]; then
+                cp -a "$src"/. "$tmp"/
+              fi
+              sync
+              mv "$tmp" "$dst"
+              sync
+              echo 'Seeded local C2 checkpoints from the Ceph-backed model volume.'
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+              ephemeral-storage: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: qwen-data
+              mountPath: /data
+              readOnly: true
+            - name: c2-local-spill-cache
+              mountPath: /c2-local-cache
       containers:
         - name: strata-c2-lite
           image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
@@ -121,6 +171,9 @@ spec:
           volumeMounts:
             - name: qwen-data
               mountPath: /data
+            - name: c2-local-spill-cache
+              mountPath: /c2-local-cache
+              subPath: llm-gateway/c2-lite-spill
             - name: c2-lite-run
               mountPath: /etc/c2-lite/run.json
               subPath: run.json
@@ -164,6 +217,9 @@ spec:
         - name: qwen-data
           persistentVolumeClaim:
             claimName: qwen4-strata-online-cache
+        - name: c2-local-spill-cache
+          persistentVolumeClaim:
+            claimName: c2-lite-local-cache
         - name: c2-lite-run
           configMap:
             name: c2-lite-run-config
