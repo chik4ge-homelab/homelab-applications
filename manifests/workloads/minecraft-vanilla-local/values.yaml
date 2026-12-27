@@ -27,12 +27,12 @@ initContainers:
         chmod 0755 /data/resourcepacks
         chmod 0444 "$resource_pack"
 
-        backup_dir=/data/backups/prominence-v4.1.8-pre-v4.1.12
+        backup_dir=/data/backups/prominence-v4.1.12-pre-v4.3.0
         if [ ! -e "$backup_dir/backup-complete" ]; then
           rm -rf "$backup_dir"
           mkdir -p "$backup_dir"
           cp -a /data/world-v4.1.8 "$backup_dir/world-v4.1.8"
-          cp -a /data/config/ftbquests/quests "$backup_dir/config-ftbquests-quests-v4.1.8"
+          cp -a /data/config/ftbquests/quests "$backup_dir/config-ftbquests-quests-v4.1.12"
           touch "$backup_dir/backup-complete"
         fi
 
@@ -216,7 +216,7 @@ minecraftServer:
   whitelist:
   enforceSecureProfile: true
   memory: 8G
-  motd: "Prominence II Hasturian Era 4.1.12 JP"
+  motd: "Prominence II Hasturian Era 4.3.0 JP"
   serviceType: ClusterIP
   resourcePackUrl: https://mc.chik4ge.me/prominence-ja-v4.1.12-resourcepack.zip
   resourcePackSha: db4f67a3aa54fe9eaaf24e723a2273ee324e977f
@@ -239,7 +239,7 @@ extraEnv:
         name: minecraft-vanilla-local-common-secret
         key: whitelist
   CF_SLUG: prominence-2-hasturian-era
-  CF_FILE_ID: "10170286"
+  CF_FILE_ID: "10527489"
   CF_FORCE_INCLUDE_MODS: athena
   CF_FORCE_SYNCHRONIZE: "false"
   CF_OVERRIDES_EXCLUSIONS: config/ftbquests/quests/**
