@@ -16,7 +16,7 @@ spec:
     - matches:
         - path:
             type: Exact
-            value: /prominence-ja-v4.3.0-resourcepack.zip
+            value: /prominence-ja-v4.3.0-1e8e8f1-resourcepack.zip
       backendRefs:
         - name: minecraft-vanilla-local-resourcepack
           port: 80
