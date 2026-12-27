@@ -99,6 +99,11 @@ spec:
                 secretKeyRef:
                   name: agent-hub-runtime
                   key: EVENT_SUBSCRIPTION_ENCRYPTION_KEY
+            - name: MUSE_HOOK_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agent-hub-runtime
+                  key: MUSE_HOOK_BEARER_TOKEN
           readinessProbe:
             httpGet:
               path: /readyz
