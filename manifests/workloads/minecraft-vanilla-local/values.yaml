@@ -22,7 +22,7 @@ initContainers:
         chown root:root /data/.sftp-host-keys/ssh_host_*
         chmod 600 /data/.sftp-host-keys/ssh_host_*_key
 
-        resource_pack=/data/resourcepacks/Prominence2-JP-v4.1.12-resourcepack.zip
+        resource_pack=/data/resourcepacks/Prominence2-JP-v4.3.0-resourcepack.zip
         test -s "$resource_pack"
         chmod 0755 /data/resourcepacks
         chmod 0444 "$resource_pack"
@@ -53,7 +53,7 @@ initContainers:
         chown 1000:2000 /data/mods
         chmod 2775 /data/mods
 
-        staged_quests=/data/.staging/prominence-ja-v4.1.12/ftbquests/quests
+        staged_quests=/data/.staging/prominence-ja-v4.3.0/ftbquests/quests
         installed_quests=/data/config/ftbquests/quests
         test -d "$staged_quests"
         staged_quest_count=$(find "$staged_quests" -type f -name '*.snbt' | wc -l | tr -d ' ')
@@ -70,6 +70,13 @@ initContainers:
         installed_quest_hash=$(quest_tree_hash "$installed_quests")
         staged_quest_hash=$(quest_tree_hash "$staged_quests")
         if [ "$installed_quest_hash" != "$staged_quest_hash" ]; then
+          quest_backup=/data/backups/pre-prominence-ja-v4.3.0
+          if [ ! -e "$quest_backup/backup-complete" ]; then
+            mkdir -p "$quest_backup"
+            cp -a "$installed_quests" "$quest_backup/"
+            cp -a /data/world-v4.1.8/ftbquests "$quest_backup/"
+            touch "$quest_backup/backup-complete"
+          fi
           rm -rf /data/config/ftbquests/quests
           mkdir -p /data/config/ftbquests
           cp -a "$staged_quests" /data/config/ftbquests/quests
@@ -166,8 +173,8 @@ sidecarContainers:
       runAsGroup: 101
     volumeMounts:
       - name: datadir
-        mountPath: /usr/share/nginx/html/prominence-ja-v4.1.12-resourcepack.zip
-        subPath: resourcepacks/Prominence2-JP-v4.1.12-resourcepack.zip
+        mountPath: /usr/share/nginx/html/prominence-ja-v4.3.0-resourcepack.zip
+        subPath: resourcepacks/Prominence2-JP-v4.3.0-resourcepack.zip
         readOnly: true
 
 podSecurityContext:
@@ -218,8 +225,8 @@ minecraftServer:
   memory: 8G
   motd: "Prominence II Hasturian Era 4.3.0 JP"
   serviceType: ClusterIP
-  resourcePackUrl: https://mc.chik4ge.me/prominence-ja-v4.1.12-resourcepack.zip
-  resourcePackSha: db4f67a3aa54fe9eaaf24e723a2273ee324e977f
+  resourcePackUrl: https://mc.chik4ge.me/prominence-ja-v4.3.0-resourcepack.zip
+  resourcePackSha: cb89bfba300cd9889070c2a50987ea8962299ceb
   resourcePackEnforce: false
   rcon:
     enabled: false
