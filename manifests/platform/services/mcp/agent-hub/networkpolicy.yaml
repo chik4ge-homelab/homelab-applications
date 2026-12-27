@@ -13,6 +13,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cloudflared
             k8s:pod: cloudflared
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cloudflare-tunnel-ingress-controller
+            k8s:app: controlled-cloudflared-connector
       toPorts:
         - ports:
             - port: "8788"
