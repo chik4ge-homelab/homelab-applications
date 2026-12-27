@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: migrate
-          image: ghcr.io/chik4ge/agent-hub:sha-c812ba3226ec683e04db6cc9787fd27df1a95ddc
+          image: ghcr.io/chik4ge/agent-hub:sha-ad365b4c5daa8c70c6ac19c0b2bd7d2a2ae7875a
           imagePullPolicy: IfNotPresent
           command: ["node", "scripts/migrate.mjs"]
           env:
@@ -57,7 +57,7 @@ spec:
               memory: 128Mi
       containers:
         - name: agent-hub
-          image: ghcr.io/chik4ge/agent-hub:sha-c812ba3226ec683e04db6cc9787fd27df1a95ddc
+          image: ghcr.io/chik4ge/agent-hub:sha-ad365b4c5daa8c70c6ac19c0b2bd7d2a2ae7875a
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

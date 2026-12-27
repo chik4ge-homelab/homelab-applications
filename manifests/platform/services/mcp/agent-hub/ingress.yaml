@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agent-hub-origin
+  labels:
+    app.kubernetes.io/name: agent-hub
+spec:
+  ingressClassName: cloudflare-tunnel
+  rules:
+    - host: agent-hub-origin.chik4ge.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-hub
+                port:
+                  number: 8788
