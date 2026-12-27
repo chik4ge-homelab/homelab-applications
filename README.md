@@ -115,7 +115,8 @@ core → platform/base → platform/services → workloads
 ### Minecraft Prominence II local server
 
 `minecraft-vanilla-local` は Minecraft Java 1.20.1 / Fabric 上の Prominence II Hasturian Era
-4.1.12 日本語化サーバー。Envoy Gateway 経由の公開エンドポイントは
+4.3.0 サーバー。日本語リソースパックとクエストは 4.1.12 版を使用する。
+Envoy Gateway 経由の公開エンドポイントは
 `mc.chik4ge.me:25565`、サーバーリソースパックの配布 URL は
 `https://mc.chik4ge.me/prominence-ja-v4.1.12-resourcepack.zip`、Tailnet限定のSFTPエンドポイントは
 `minecraft-vanilla-local-sftp.serval-great.ts.net`。SFTPの `/world` は既存の
