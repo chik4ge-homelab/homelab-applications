@@ -118,7 +118,7 @@ core → platform/base → platform/services → workloads
 4.3.0 サーバー。日本語リソースパックとクエストは 4.3.0 版を使用する。
 Envoy Gateway 経由の公開エンドポイントは
 `mc.chik4ge.me:25565`、サーバーリソースパックの配布 URL は
-`https://mc.chik4ge.me/prominence-ja-v4.3.0-resourcepack.zip`、Tailnet限定のSFTPエンドポイントは
+`https://mc.chik4ge.me/prominence-ja-v4.3.0-1e8e8f1-resourcepack.zip`、Tailnet限定のSFTPエンドポイントは
 `minecraft-vanilla-local-sftp.serval-great.ts.net`。SFTPの `/world` は既存の
 `/data/world-v4.1.8` ワールドに対応する。稼働中のサーバーが使用するワールドを直接参照するため、
 ファイル操作はサーバー停止中に行う。SFTPの公開鍵は1Passwordの
