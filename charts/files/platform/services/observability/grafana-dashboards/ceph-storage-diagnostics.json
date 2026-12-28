@@ -1,0 +1,511 @@
+{
+  "uid": "ceph-storage-diagnostics",
+  "title": "Ceph Storage Diagnostics",
+  "description": "Ceph OSD write latency, BlueStore/RocksDB perf counters, slow-op increments, and host NVMe await.",
+  "tags": [
+    "ceph",
+    "storage",
+    "performance"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "graphTooltip": 1,
+  "editable": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "OSD apply and commit latency",
+      "description": "Ceph's per-OSD apply and commit latency gauges (milliseconds).",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (ceph_osd_apply_latency_ms{cluster=\"rook-ceph\"})",
+          "legendFormat": "apply {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (ceph_osd_commit_latency_ms{cluster=\"rook-ceph\"})",
+          "legendFormat": "commit {{ceph_daemon}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "BlueStore KV pipeline average latency",
+      "description": "Average time per operation, derived from Ceph perf-counter sum/count pairs.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (ceph_daemon) (rate(ceph_bluestore_kv_commit_lat_sum{cluster=\"rook-ceph\"}[5m])) / sum by (ceph_daemon) (rate(ceph_bluestore_kv_commit_lat_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "KV commit {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (ceph_daemon) (rate(ceph_bluestore_kv_flush_lat_sum{cluster=\"rook-ceph\"}[5m])) / sum by (ceph_daemon) (rate(ceph_bluestore_kv_flush_lat_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "KV flush {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (ceph_daemon) (rate(ceph_bluestore_kv_sync_lat_sum{cluster=\"rook-ceph\"}[5m])) / sum by (ceph_daemon) (rate(ceph_bluestore_kv_sync_lat_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "KV sync {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (ceph_daemon) (rate(ceph_bluestore_txc_commit_lat_sum{cluster=\"rook-ceph\"}[5m])) / sum by (ceph_daemon) (rate(ceph_bluestore_txc_commit_lat_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "TXC commit {{ceph_daemon}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Slow-op counter increments (5m)",
+      "description": "Increase over five minutes in OSD slow ops and slow BlueStore KV commits.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (increase(ceph_osd_slow_ops_slow_ops_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "slow ops {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (increase(ceph_bluestore_slow_committed_kv_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "slow KV commits {{ceph_daemon}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "RocksDB compaction",
+      "description": "Compaction activity and pending work per OSD.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (ceph_rocksdb_compact_queue_len{cluster=\"rook-ceph\"})",
+          "legendFormat": "queue {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (ceph_rocksdb_compact_running{cluster=\"rook-ceph\"})",
+          "legendFormat": "running {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (rate(ceph_rocksdb_compact{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "compactions/s {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (rate(ceph_rocksdb_compact_completed{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "completed/s {{ceph_daemon}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "BlueStore AIO wait",
+      "description": "Average AIO wait per operation and slow AIO wait counter increments.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (ceph_daemon) (rate(ceph_bluestore_state_aio_wait_lat_sum{cluster=\"rook-ceph\"}[5m])) / sum by (ceph_daemon) (rate(ceph_bluestore_state_aio_wait_lat_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "AIO wait {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (rate(ceph_bluestore_slow_aio_wait_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "slow AIO waits/s {{ceph_daemon}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Host NVMe read and write await",
+      "description": "Node Exporter disk time divided by completed I/O, restricted to the three Ceph OSD hosts.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (instance,device) (rate(node_disk_read_time_seconds_total{homelab_cluster=\"proxmox\",instance=~\"192\\\\.168\\\\.0\\\\.15[123]\",device=~\"nvme.*\"}[5m])) / sum by (instance,device) (rate(node_disk_reads_completed_total{homelab_cluster=\"proxmox\",instance=~\"192\\\\.168\\\\.0\\\\.15[123]\",device=~\"nvme.*\"}[5m]))",
+          "legendFormat": "read {{instance}} {{device}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (instance,device) (rate(node_disk_write_time_seconds_total{homelab_cluster=\"proxmox\",instance=~\"192\\\\.168\\\\.0\\\\.15[123]\",device=~\"nvme.*\"}[5m])) / sum by (instance,device) (rate(node_disk_writes_completed_total{homelab_cluster=\"proxmox\",instance=~\"192\\\\.168\\\\.0\\\\.15[123]\",device=~\"nvme.*\"}[5m]))",
+          "legendFormat": "write {{instance}} {{device}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Ceph MGR collection duration",
+      "description": "Average duration by exporter collection method to monitor the cost of enabling perf counters.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "1000 * sum by (method) (rate(ceph_prometheus_collect_duration_seconds_sum{cluster=\"rook-ceph\"}[5m])) / sum by (method) (rate(ceph_prometheus_collect_duration_seconds_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "{{method}}",
+          "range": true
+        }
+      ]
+    }
+  ]
+}

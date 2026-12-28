@@ -55,6 +55,13 @@ spec:
               count: 4
           monitoring:
             enabled: true
+            interval: 60s
+            scrapeTimeoutSeconds: 8
+            metricRelabelings:
+              - action: keep
+                sourceLabels:
+                  - __name__
+                regex: 'ceph_(cluster_.*|health_(status|detail)|healthcheck_slow_ops|disk_occupation(_human)?|mgr_(metadata|status|module_(status|can_run))|mon_(metadata|quorum_status)|num_objects_(degraded|misplaced|unfound)|osd_(apply_latency_ms|commit_latency_ms|flag_.*|in|metadata|up|weight|slow_ops_.*)|pg_.*|pool_.*|prometheus_collect_duration_seconds_(count|sum)|rbd_.*|rgw_metadata|bluestore_(kv_(commit|flush|sync)_lat_(count|sum)|txc_commit_lat_(count|sum)|slow_aio_wait_count|slow_committed_kv_count|state_aio_wait_lat_(count|sum)|state_deferred_aio_wait_lat_(count|sum)|state_kv_commiting_lat_(count|sum)|state_done_lat_(count|sum)|state_prepare_lat_(count|sum))|rocksdb_(compact.*|rocksdb_write_.*|submit.*))'
             externalMgrPrometheusPort: 9283
             externalMgrEndpoints:
               - ip: 192.168.0.150
