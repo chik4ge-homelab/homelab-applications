@@ -91,7 +91,7 @@ jobs:
 
       - name: Build and publish Python overlay image
         if: steps.mode.outputs.mode == 'overlay'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .strata-src
           file: .strata-src/Dockerfile.overlay
@@ -104,7 +104,7 @@ jobs:
 
       - name: Build and publish pinned Strata CUDA image
         if: steps.mode.outputs.mode == 'full'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .strata-src
           file: .strata-src/tools/docker/Dockerfile.src
