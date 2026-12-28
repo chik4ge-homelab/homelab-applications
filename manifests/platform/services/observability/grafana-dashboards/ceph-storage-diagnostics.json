@@ -1,7 +1,7 @@
 {
   "uid": "ceph-storage-diagnostics",
   "title": "Ceph Storage Diagnostics",
-  "description": "Ceph OSD write latency, BlueStore/RocksDB perf counters, slow-op increments, and host NVMe await.",
+  "description": "Ceph OSD latency, BlueStore KV/AIO and slow counters, MGR-exported RocksDB compaction, and host NVMe await.",
   "tags": [
     "ceph",
     "storage",
@@ -173,8 +173,8 @@
     },
     {
       "id": 3,
-      "title": "Slow-op counter increments (5m)",
-      "description": "Increase over five minutes in OSD slow ops and slow BlueStore KV commits.",
+      "title": "BlueStore slow-counter increments (5m)",
+      "description": "Increments over five minutes for slow KV commits and slow AIO waits.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -219,8 +219,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "max by (ceph_daemon) (increase(ceph_osd_slow_ops_slow_ops_count{cluster=\"rook-ceph\"}[5m]))",
-          "legendFormat": "slow ops {{ceph_daemon}}",
+          "expr": "max by (ceph_daemon) (increase(ceph_bluestore_slow_committed_kv_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "slow KV commits {{ceph_daemon}}",
           "range": true
         },
         {
@@ -230,16 +230,16 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "max by (ceph_daemon) (increase(ceph_bluestore_slow_committed_kv_count{cluster=\"rook-ceph\"}[5m]))",
-          "legendFormat": "slow KV commits {{ceph_daemon}}",
+          "expr": "max by (ceph_daemon) (increase(ceph_bluestore_slow_aio_wait_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "slow AIO waits {{ceph_daemon}}",
           "range": true
         }
       ]
     },
     {
       "id": 4,
-      "title": "RocksDB compaction",
-      "description": "Compaction activity and pending work per OSD.",
+      "title": "RocksDB compaction (MGR-exported daemons)",
+      "description": "Compaction activity and pending work. Ceph MGR currently exposes these perf counters for MON daemons; the OSD RocksDB counters have lower priority and are not emitted by this endpoint.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -373,17 +373,6 @@
           "editorMode": "code",
           "expr": "1000 * sum by (ceph_daemon) (rate(ceph_bluestore_state_aio_wait_lat_sum{cluster=\"rook-ceph\"}[5m])) / sum by (ceph_daemon) (rate(ceph_bluestore_state_aio_wait_lat_count{cluster=\"rook-ceph\"}[5m]))",
           "legendFormat": "AIO wait {{ceph_daemon}}",
-          "range": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "PAE45454D0EDB9216"
-          },
-          "editorMode": "code",
-          "expr": "max by (ceph_daemon) (rate(ceph_bluestore_slow_aio_wait_count{cluster=\"rook-ceph\"}[5m]))",
-          "legendFormat": "slow AIO waits/s {{ceph_daemon}}",
           "range": true
         }
       ]
