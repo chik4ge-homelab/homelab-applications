@@ -226,7 +226,14 @@ data:
       oncePer: app.status.health.lastTransitionTime
       send:
       - app-health-restored
-      when: app.status.health.status == 'Healthy' and app.metadata.annotations['notified.notifications.argoproj.io'] != nil and app.metadata.annotations['notified.notifications.argoproj.io'] contains ':on-health-degraded-sustained:'
+      # History retains old notifications. Only restore when the latest relevant
+      # notification was a sustained degradation, and it predates this recovery.
+      when: >-
+        let history = split(app.metadata.annotations['notified.notifications.argoproj.io'] ?? '', '"');
+        let degraded = map(filter(history, # matches '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' and # contains ':on-health-degraded-sustained:'), split(#, ':on-health-degraded-sustained:')[0]);
+        let restored = map(filter(history, # matches '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' and # contains ':on-health-restored:'), split(#, ':on-health-restored:')[0]);
+        app.status.health.status == 'Healthy' and app.status.health.lastTransitionTime != nil and
+        any(degraded, { let d = #; d < app.status.health.lastTransitionTime and none(restored, { # >= d }) })
   trigger.on-sync-failed: |
     - description: Application syncing has failed
       oncePer: app.status.operationState?.syncResult?.revision
