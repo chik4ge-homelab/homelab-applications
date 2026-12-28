@@ -173,8 +173,8 @@
     },
     {
       "id": 3,
-      "title": "Slow OSD ops added (5m)",
-      "description": "Increase in the OSD slow-op perf counter over the previous five minutes.",
+      "title": "Slow-op counter increments (5m)",
+      "description": "Increase over five minutes in OSD slow ops and slow BlueStore KV commits.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -221,6 +221,17 @@
           "editorMode": "code",
           "expr": "max by (ceph_daemon) (increase(ceph_osd_slow_ops_slow_ops_count{cluster=\"rook-ceph\"}[5m]))",
           "legendFormat": "slow ops {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (ceph_daemon) (increase(ceph_bluestore_slow_committed_kv_count{cluster=\"rook-ceph\"}[5m]))",
+          "legendFormat": "slow KV commits {{ceph_daemon}}",
           "range": true
         }
       ]
