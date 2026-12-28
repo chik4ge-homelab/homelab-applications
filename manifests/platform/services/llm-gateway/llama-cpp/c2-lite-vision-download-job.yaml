@@ -1,9 +1,9 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: c2-lite-vision-download-v1
+  name: c2-lite-vision-download-v2
   annotations:
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   backoffLimit: 3
   activeDeadlineSeconds: 7200
@@ -26,7 +26,7 @@ spec:
         kubernetes.io/hostname: k8s-w-edelweiss
       containers:
         - name: download
-          image: curlimages/curl:8.12.1
+          image: curlimages/curl:8.24.0
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
