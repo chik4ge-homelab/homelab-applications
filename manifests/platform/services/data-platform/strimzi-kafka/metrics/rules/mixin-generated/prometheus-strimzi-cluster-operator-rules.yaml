@@ -18,3 +18,11 @@ spec:
           for: 1m
           labels:
             severity: major
+        - alert: StuckReconciliation
+          annotations:
+            description: The reconciliation of the {{ $labels.kind }} resource {{ $labels.name }} in namespace {{ or $labels.exported_namespace $labels.namespace }} has been running for more than 1 hour
+            summary: Reconciliation is stuck
+          expr: time() - strimzi_reconciliations_in_progress_start_time_seconds > 60 * 60
+          for: 1m
+          labels:
+            severity: warning
