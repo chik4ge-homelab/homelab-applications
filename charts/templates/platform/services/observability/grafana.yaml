@@ -160,17 +160,6 @@ spec:
                 kubernetes-edge-access-logs.json: |-
 {{ .Files.Get "files/platform/services/observability/grafana-dashboards/kubernetes-edge-access-logs.json" | nindent 18 }}
 
-            - apiVersion: v1
-              kind: ConfigMap
-              metadata:
-                name: grafana-dashboard-ceph-storage
-                labels:
-                  grafana_dashboard: "1"
-                  app.kubernetes.io/part-of: grafana
-              data:
-                ceph-storage-diagnostics.json: |-
-{{ .Files.Get "files/platform/services/observability/grafana-dashboards/ceph-storage-diagnostics.json" | replace "{{" "{{ `{{` }}" | nindent 18 }}
-
             - apiVersion: external-secrets.io/v1
               kind: ExternalSecret
               metadata:
@@ -205,6 +194,9 @@ spec:
                       key: "Grafana MySQL"
                       property: password
 
+    - repoURL: https://github.com/chik4ge-homelab/homelab-applications
+      targetRevision: main
+      path: manifests/platform/services/observability/grafana-dashboards
   destination:
     namespace: grafana
     server: {{ .Values.spec.destination.server }}
