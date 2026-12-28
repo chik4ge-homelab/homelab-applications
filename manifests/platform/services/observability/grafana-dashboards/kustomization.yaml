@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: grafana
+configMapGenerator:
+  - name: grafana-dashboard-llm-gateway
+    files:
+      - llm-gateway.json
+      - embeddinggemma.json
+      - julia-systemone.json
+      - litellm-proxy.json
+      - image-generation.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        app.kubernetes.io/part-of: grafana
+  - name: grafana-dashboard-kubernetes-edge-access-logs
+    files:
+      - kubernetes-edge-access-logs.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+        app.kubernetes.io/part-of: grafana
+  - name: grafana-dashboard-ceph-storage
+    files:
+      - ceph-storage-diagnostics.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+        app.kubernetes.io/part-of: grafana
