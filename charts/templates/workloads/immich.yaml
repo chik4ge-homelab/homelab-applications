@@ -8,7 +8,7 @@ spec:
   sources:
     - repoURL: ghcr.io/immich-app/immich-charts
       chart: immich
-      targetRevision: 0.13.2
+      targetRevision: 0.14.0
       helm:
         valuesObject:
           controllers:
@@ -31,6 +31,7 @@ spec:
                           name: immich-db-credentials
                           key: password
                     DB_DATABASE_NAME: immich
+                    IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://immich-ml-adapter:3003
                     IMMICH_MACHINE_LEARNING_URL: http://immich-ml-adapter:3003
                     REDIS_HOSTNAME: redis-ha-haproxy.redis.svc.cluster.local
                     REDIS_PORT: "6379"
