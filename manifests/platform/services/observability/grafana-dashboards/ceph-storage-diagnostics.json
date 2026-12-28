@@ -9,7 +9,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 40,
-  "version": 1,
+  "version": 2,
   "refresh": "1m",
   "time": {
     "from": "now-24h",
@@ -173,8 +173,8 @@
     },
     {
       "id": 3,
-      "title": "BlueStore slow-counter increments (5m)",
-      "description": "Increments over five minutes for slow KV commits and slow AIO waits.",
+      "title": "BlueStore and OSD slow-operation increments (5m)",
+      "description": "BlueStore counter increments plus the OSD-local cumulative slow_ops_count delta over five minutes.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -233,13 +233,24 @@
           "expr": "max by (ceph_daemon) (increase(ceph_bluestore_slow_aio_wait_count{cluster=\"rook-ceph\"}[5m]))",
           "legendFormat": "slow AIO waits {{ceph_daemon}}",
           "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (cluster,ceph_daemon,instance) (increase(ceph_osd_slow_ops_total{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "OSD slow ops {{ceph_daemon}}",
+          "range": true
         }
       ]
     },
     {
       "id": 4,
-      "title": "RocksDB compaction (MGR-exported daemons)",
-      "description": "Compaction activity and pending work. Ceph MGR currently exposes these perf counters for MON daemons; the OSD RocksDB counters have lower priority and are not emitted by this endpoint.",
+      "title": "OSD RocksDB compaction",
+      "description": "OSD-local perf counters from the existing node-exporter textfile path. Selects only osd.N daemons, and masks the OSD samples unless the local admin-socket collection succeeded within the last 180 seconds.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -284,7 +295,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "max by (ceph_daemon) (ceph_rocksdb_compact_queue_len{cluster=\"rook-ceph\"})",
+          "expr": "(max by (cluster,ceph_daemon,instance) (ceph_rocksdb_compact_queue_len{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"})) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
           "legendFormat": "queue {{ceph_daemon}}",
           "range": true
         },
@@ -295,7 +306,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "max by (ceph_daemon) (ceph_rocksdb_compact_running{cluster=\"rook-ceph\"})",
+          "expr": "(max by (cluster,ceph_daemon,instance) (ceph_rocksdb_compact_running{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"})) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
           "legendFormat": "running {{ceph_daemon}}",
           "range": true
         },
@@ -306,8 +317,8 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "max by (ceph_daemon) (rate(ceph_rocksdb_compact{cluster=\"rook-ceph\"}[5m]))",
-          "legendFormat": "compactions/s {{ceph_daemon}}",
+          "expr": "(sum by (cluster,ceph_daemon,instance) (increase(ceph_rocksdb_compact{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "compactions/5m {{ceph_daemon}}",
           "range": true
         },
         {
@@ -317,8 +328,19 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "max by (ceph_daemon) (rate(ceph_rocksdb_compact_completed{cluster=\"rook-ceph\"}[5m]))",
-          "legendFormat": "completed/s {{ceph_daemon}}",
+          "expr": "(sum by (cluster,ceph_daemon,instance) (increase(ceph_rocksdb_compact_completed{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "completed/5m {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (cluster,ceph_daemon,instance) (increase(ceph_rocksdb_compact_queue_merge{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "queue merges/5m {{ceph_daemon}}",
           "range": true
         }
       ]
@@ -492,6 +514,158 @@
           "editorMode": "code",
           "expr": "1000 * sum by (method) (rate(ceph_prometheus_collect_duration_seconds_sum{cluster=\"rook-ceph\"}[5m])) / sum by (method) (rate(ceph_prometheus_collect_duration_seconds_count{cluster=\"rook-ceph\"}[5m]))",
           "legendFormat": "{{method}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "OSD perf collector status and freshness",
+      "description": "Success is 1 and failure is 0. Age is seconds since the last local admin-socket attempt. The OSD counter panels suppress data after 180 seconds or any failed collection.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"})",
+          "legendFormat": "success {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster,ceph_daemon,instance) (time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"})",
+          "legendFormat": "age seconds {{ceph_daemon}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "OSD RocksDB write pipeline latency",
+      "description": "Five-minute interval averages from OSD-local RocksDB perf summary pairs, plus the last compaction duration. All values are milliseconds; empty summary windows are suppressed.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "((1000 * sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_submit_latency_sum{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m])) / sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_submit_latency_count{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_submit_latency_count{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m])) > 0)) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "submit {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "((1000 * sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_submit_sync_latency_sum{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m])) / sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_submit_sync_latency_count{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_submit_sync_latency_count{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m])) > 0)) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "submit sync {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "((1000 * sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_rocksdb_write_delay_time_sum{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m])) / sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_rocksdb_write_delay_time_count{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m]))) and on (cluster,ceph_daemon,instance) (sum by (cluster,ceph_daemon,instance) (rate(ceph_rocksdb_rocksdb_write_delay_time_count{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}[5m])) > 0)) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "write delay {{ceph_daemon}}",
+          "range": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "(1000 * max by (cluster,ceph_daemon,instance) (ceph_rocksdb_compact_lasted{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"})) and on (cluster,ceph_daemon,instance) (ceph_osd_perf_textfile_collection_success{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"} == 1) and on (cluster,ceph_daemon,instance) ((time() - ceph_osd_perf_textfile_collection_timestamp_seconds{job=\"node-exporter\",cluster=\"rook-ceph\",ceph_daemon=~\"osd\\\\.[0-9]+\"}) < 180)",
+          "legendFormat": "last compaction {{ceph_daemon}}",
           "range": true
         }
       ]
