@@ -33,6 +33,15 @@ has `haproxy-protocol=false` and `login-ratelimit=3000`. The current MOD
 mapping sends plain TCP to the Tailscale egress, so the VM proxy may see
 the egress address. The live VM configuration and logs remain unverified.
 
+An isolated mc-router test confirmed that an unavailable backend, an unknown
+hostname and an IP literal did not reach the healthy backend. This test used
+a mock backend and does not establish in-game behavior.
+
+The old nginx repository also configures port 25565 with plain TCP
+forwarding. This suggests source addresses may already be aggregated on the
+old path. Its live configuration and the VM logs were unavailable, so the
+difference in production behavior remains unverified.
+
 The router's default global accept rate was 1 connection/s per Pod.
 Eight concurrent Local status probes took up to 2.31 s. After setting
 `CONNECTION_RATE_LIMIT=10`, the same probes completed in 0.02–0.03 s.
