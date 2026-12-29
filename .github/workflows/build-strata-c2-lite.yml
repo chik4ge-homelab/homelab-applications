@@ -44,13 +44,13 @@ jobs:
           set -euo pipefail
           source_head=$(git -C .strata-c2-lite-src rev-parse HEAD)
           printf 'Antchonk HEAD: %s\n' "$source_head"
-          test "$source_head" = 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+          test "$source_head" = 4501476ca6b09dbc22c2f36d5d2dba28e2986f50
           source_lock=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
           base=$(sed -n 's/^runtime_base: //p' "$source_lock")
           printf 'Locked runtime base: %s\n' "$base"
           grep -Fq "ARG RUNTIME_IMAGE=$base" manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
           grep -Fx 'source_repo: https://github.com/Makdok/antchonk' "$source_lock"
-          grep -Fx 'source_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50' "$source_lock"
+          grep -Fx 'source_commit: 4501476ca6b09dbc22c2f36d5d2dba28e2986f50' "$source_lock"
           grep -Fx 'source_tag: v0.3' "$source_lock"
 
       - name: Apply pinned Linux C2 compatibility integration
@@ -136,7 +136,7 @@ jobs:
           push: true
           tags: ghcr.io/chik4ge-homelab/strata-c2-lite:${{ github.sha }}
           build-args: |
-            STRATA_COMMIT=4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+            STRATA_COMMIT=4501476ca6b09dbc22c2f36d5d2dba28e2986f50
             CUDA_ARCHITECTURES=86
             BUILD_HY4=0
             BUILD_INKLING=0

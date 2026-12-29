@@ -1,7 +1,7 @@
 source_repo: https://github.com/Makdok/antchonk
-source_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+source_commit: 4501476ca6b09dbc22c2f36d5d2dba28e2986f50
 source_tag: v0.3
-upstream_base_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+upstream_base_commit: 4501476ca6b09dbc22c2f36d5d2dba28e2986f50
 # Upstream renamed this source to antchonk at v0.3; the deployed model/API/image names remain compatible.
 # The NCX-only build overlays the native engine and terminal/serve on this runtime.
 # Use the full build when changing the upstream pin, runtime dependencies or other terminal files.
