@@ -1,0 +1,24 @@
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyGroup
+metadata:
+  name: ts-minecraft-egress
+spec:
+  type: egress
+  replicas: 2
+  tags:
+    - tag:minecraft-router-egress
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cube-vm
+  annotations:
+    tailscale.com/tailnet-fqdn: cube.serval-great.ts.net
+    tailscale.com/proxy-group: ts-minecraft-egress
+spec:
+  type: ExternalName
+  externalName: placeholder.invalid
+  ports:
+    - name: minecraft
+      port: 25565
+      protocol: TCP
