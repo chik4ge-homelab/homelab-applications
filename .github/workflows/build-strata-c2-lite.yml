@@ -42,12 +42,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C .strata-c2-lite-src rev-parse HEAD)" = 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
-          base=$(sed -n 's/^runtime_base: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
+          source_head=$(git -C .strata-c2-lite-src rev-parse HEAD)
+          printf 'Antchonk HEAD: %s\n' "$source_head"
+          test "$source_head" = 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+          source_lock=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
+          base=$(sed -n 's/^runtime_base: //p' "$source_lock")
+          printf 'Locked runtime base: %s\n' "$base"
           grep -Fq "ARG RUNTIME_IMAGE=$base" manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
-          grep -Fx 'source_repo: https://github.com/Makdok/antchonk' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
-          grep -Fx 'source_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
-          grep -Fx 'source_tag: v0.3' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
+          grep -Fx 'source_repo: https://github.com/Makdok/antchonk' "$source_lock"
+          grep -Fx 'source_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50' "$source_lock"
+          grep -Fx 'source_tag: v0.3' "$source_lock"
 
       - name: Apply pinned Linux C2 compatibility integration
         shell: bash
