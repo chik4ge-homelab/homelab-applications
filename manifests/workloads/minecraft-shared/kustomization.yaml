@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  - pdb.yaml
+  - tailscale.yaml
+  - referencegrant.yaml
+  - test-gateway.yaml
+configMapGenerator:
+  - name: minecraft-router-routes
+    files:
+      - routes.json

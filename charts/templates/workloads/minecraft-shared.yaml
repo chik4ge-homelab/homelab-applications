@@ -1,0 +1,31 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: minecraft-shared
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/chik4ge-homelab/homelab-applications
+    targetRevision: main
+    path: manifests/workloads/minecraft-shared
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: minecraft-shared
+  ignoreDifferences:
+    - group: ""
+      kind: Service
+      name: cube-vm
+      namespace: minecraft-shared
+      jsonPointers:
+        - /spec/externalName
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: baseline
