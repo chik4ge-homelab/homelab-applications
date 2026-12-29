@@ -58,6 +58,18 @@ with a trailing dot on each hostname. The old Vanilla SRV target
 alone is not a route on the shared listener. Keep that old listener available
 for cached SRV records and remove the old SRV when publishing the new A record.
 
+An owner-authorized Microsoft sign-in enabled a Java Edition protocol
+client test with one account. CUBE Vanilla reached play state twice through
+the private gateway. The returned UUID matched the authenticated profile,
+and the inventory packet digest matched on reconnect. This checks the two
+private-path sessions only. It does not compare the old and new public paths.
+
+Local received the authenticated profile but rejected the client at its
+Fabric handshake. Miniaturia and Cocricot authenticated to Velocity, then
+rejected the client because the required Forge mods were absent. These tests
+do not establish in-world gameplay, resource-pack rendering or permissions
+for those hosts. Simultaneous distinct players remain untested.
+
 The router's default global accept rate was 1 connection/s per Pod.
 Eight concurrent Local status probes took up to 2.31 s. After setting
 `CONNECTION_RATE_LIMIT=10`, the same probes completed in 0.02–0.03 s.
