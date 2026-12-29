@@ -449,11 +449,87 @@ index 9a5012d5e..6d95f4a38 100644
      }
      if (cmd == "image") {
          // image --vision VPACK [--vision-mode auto|gpu|cpu] --image PATH --ids-file F (prompt ids with the [IMG]=10 placeholders) --gen N
+diff --git a/engine/src/nemochonk/ncx/ncx_mtp_resume.hpp b/engine/src/nemochonk/ncx/ncx_mtp_resume.hpp
+new file mode 100644
+index 000000000..43085b81f
+--- /dev/null
++++ b/engine/src/nemochonk/ncx/ncx_mtp_resume.hpp
+@@ -0,0 +1,15 @@
++#pragma once
++#include <algorithm>
++#include <cstdint>
++
++namespace ncx {
++// A checkpoint can use the retained suffix of the ring. Cells before its lower
++// bound have been overwritten, so attention must start at the returned bound.
++inline bool mtp_resume_bounds(int64_t lo, int64_t hi, int64_t window,
++                              int64_t target, int64_t max_ctx, int64_t& retained_lo) {
++    if (window <= 0 || lo < 0 || hi < lo || hi > max_ctx + window ||
++        target < 0 || target > max_ctx) return false;
++    retained_lo = std::max(lo, hi - window);
++    return retained_lo <= target && target <= hi;
++}
++} // namespace ncx
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
-index 2abdac2eb..b4dccb53b 100644
+index 2abdac2eb..a12c820eb 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
-@@ -282,6 +282,180 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
+@@ -1,5 +1,6 @@
+ // ncx_serve.inc - `ncx serve`: the Strata engine line protocol (stdin/stdout) on the ncx runtime, with conversation prefix reuse.
+ // Included by ncx_main.cu after the Engine definition.
++#include "ncx_mtp_resume.hpp"
+ //
+ // Protocol (same lines as strata-nemochonk --serve):
+ //   out:  INFO ...            once, then  READY <max_ctx> stop
+@@ -96,7 +97,7 @@ static void ncx_ckpt_save(Engine& e, NcxCkpt& c, const uint8_t* staged = nullptr
+     ncx_launched("a checkpoint");
+ }
+ 
+-static void ncx_ckpt_restore(Engine& e, const NcxCkpt& c) {
++static bool ncx_ckpt_restore(Engine& e, const NcxCkpt& c) {
+     size_t off = 0;
+     for (auto& l : e.L) {
+         if (l.mixer != 1) continue;
+@@ -107,13 +108,20 @@ static void ncx_ckpt_restore(Engine& e, const NcxCkpt& c) {
+         CK(cudaMemcpyAsync(l.gdp.ssm, b + (size_t)(DQ + DK + DV) * 6, (size_t)GDP_HEADS * GDP_V * GDP_QK * 4, cudaMemcpyHostToDevice, e.st));
+         off += ncx_ckpt_layer_bytes();
+     }
+-    if (e.mtp.loaded && c.mtp_ok && c.hprev.size() == (size_t)H) {
++    const int target = (int)c.toks.size() - 1;
++    int64_t retained_lo = 0;
++    const bool mtp_restored = e.mtp.loaded && c.mtp_ok && c.hprev.size() == (size_t)H &&
++        ncx::mtp_resume_bounds(e.mtp.mpos_lo, e.mtp.ring_max_written, e.mtp.W_mtp, target, e.max_ctx, retained_lo);
++    if (mtp_restored) {
+         CK(cudaMemcpyAsync(e.mtp.h_prev, c.hprev.data(), (size_t)H * 2, cudaMemcpyHostToDevice, e.st));
+-        e.mtp.mpos = (int)c.toks.size() - 1;
+-        e.mtp.mpos_lo = std::min(e.mtp.mpos, std::max(e.mtp.mpos_lo, e.mtp.ring_max_written - e.mtp.W_mtp));
++        e.mtp.mpos = target;
++        e.mtp.mpos_lo = (int)retained_lo;
++        e.mtp.ring_max_written = target;  // discard the old branch's later cells
++        e.mtp.anchor_ready = false;
+     }
+     CK(cudaStreamSynchronize(e.st));
+     e.pos = (int)c.toks.size();
++    return mtp_restored;
+ }
+ 
+ static size_t ncx_lcp(const std::vector<int>& a, const std::vector<int>& b, size_t lim) {
+@@ -239,7 +247,7 @@ static void ncx_park_save(Engine& e, NcxParkedConv& p, const std::vector<int>& l
+     CK(cudaStreamSynchronize(e.st));
+ }
+ 
+-static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt& ck) {
++static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt& ck, bool& mtp_restored) {
+     const int pc = (int)ck.toks.size();
+     e.reset();
+     e.mtp.reset_ring(0);
+@@ -277,11 +285,183 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
+         e.mtp.ring_max_written = p.mtp_ring_max;
+         h2d_bytes += p.mtp_ring.size();
+     }
+-    ncx_ckpt_restore(e, ck);
++    mtp_restored = ncx_ckpt_restore(e, ck);
+     h2d_bytes += ck.blob.size() + (ck.mtp_ok ? ck.hprev.size() * 2 : 0);
      return h2d_bytes;
  }
  
@@ -580,13 +656,11 @@ index 2abdac2eb..b4dccb53b 100644
 +            kv.pooled.size() != saved_len * (size_t)IDX_HD * 2) return false;
 +    }
 +    if (e.mtp.loaded && ck.mtp_ok) {
-+        const int64_t lo = p.geometry[10], hi = p.geometry[11];
-+        const int64_t window = e.mtp.W_mtp, target = (int64_t)pc - 1;
-+        if (window <= 0 || lo < 0 || hi < lo || hi > (int64_t)e.max_ctx + window) return false;
-+        // The disk ring belongs to the live snapshot. An older matching checkpoint can
-+        // predate its retained window. Restore the target KV, but do not draft from
-+        // missing MTP cells in that case.
-+        if (lo > std::max<int64_t>(0, target - window) || hi < target) {
++        int64_t retained_lo = 0;
++        if (!ncx::mtp_resume_bounds(p.geometry[10], p.geometry[11], e.mtp.W_mtp,
++                                    (int64_t)pc - 1, e.max_ctx, retained_lo)) {
++            // The target checkpoint remains usable. Warm a new MTP ring from
++            // the first newly forwarded token instead of disabling drafting.
 +            ck.mtp_ok = false;
 +            ck.hprev.clear();
 +        }
@@ -626,7 +700,7 @@ index 2abdac2eb..b4dccb53b 100644
 +        e.mtp.ring_max_written = (int)p.geometry[11];
 +        h2d_bytes += kv.k.size() + kv.v.size() + kv.k_scale.size() + kv.v_scale.size();
 +    }
-+    ncx_ckpt_restore(e, ck);
++    ck.mtp_ok = ncx_ckpt_restore(e, ck);
 +    h2d_bytes += ck.blob.size() + (ck.mtp_ok ? ck.hprev.size() * sizeof(uint16_t) : 0);
 +    return true;
 +}
@@ -634,7 +708,7 @@ index 2abdac2eb..b4dccb53b 100644
  // host sampler over the top candidates of one logits row (temperature, top_k, top_p, min_p)
  static int ncx_sample(const std::vector<float>& lg, float temp, float top_p, float min_p, int top_k, std::mt19937_64& rng) {
      const int NC = 512;
-@@ -502,7 +676,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
+@@ -502,7 +682,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
  }
  
  static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, NcxVision* vis,
@@ -646,7 +720,7 @@ index 2abdac2eb..b4dccb53b 100644
      struct Q {
          std::mutex mu;
          std::condition_variable cv;
-@@ -537,12 +714,97 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -537,12 +720,97 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          std::fprintf(stderr, "[ncx] serve: host-RAM conversation cache ON (%d MiB, %d slots, min %d tokens)\n",
                       conv_cache_mib, conv_cache_slots, conv_min_tokens);
      }
@@ -746,7 +820,7 @@ index 2abdac2eb..b4dccb53b 100644
      std::printf("READY %d stop\n", e.max_ctx);
      std::fflush(stdout);
  
-@@ -655,6 +917,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -655,6 +923,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          cks.push_back(std::move(c));
      };
  
@@ -837,7 +911,7 @@ index 2abdac2eb..b4dccb53b 100644
      uint64_t gen_seq = 0;
      for (;;) {
          std::string line;
-@@ -735,6 +1081,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -735,6 +1087,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
                  if (!ncx_hash_file(image_paths[k], req_img_h[k], req_img_b[k])) {
                      req_img_h[k] = 0;
                      req_img_b[k] = 0;
@@ -847,7 +921,7 @@ index 2abdac2eb..b4dccb53b 100644
                  }
              }
          }
-@@ -762,7 +1111,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -762,7 +1117,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              }
          }
          const bool use_parked = best_parked && best_parked_ckpt && (!best || best_parked_ckpt->toks.size() > best->toks.size());
@@ -900,7 +974,7 @@ index 2abdac2eb..b4dccb53b 100644
          const size_t chosen_pc = chosen ? chosen->toks.size() : 0;
          std::vector<NcxImgSig> new_live_imgs;
          bool has_new_img_tokens = false;
-@@ -796,7 +1189,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -796,7 +1195,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
                  const int nt = gh * gw;
                  total_new += (size_t)nt;
                  all.insert(all.end(), emb.begin(), emb.end());
@@ -909,14 +983,15 @@ index 2abdac2eb..b4dccb53b 100644
              }
              if (bad) { std::fflush(stdout); continue; }
              size_t n10_tail = 0;
-@@ -815,7 +1208,31 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -814,14 +1213,35 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+         }
          const double t0 = now_s();
          bool mtp_live = e.mtp.loaded && g_serve_spec && !has_new_img_tokens;  // the MTP cells are kept in step through this request
-         bool have_prev = false;
+-        bool have_prev = false;
 -        if (use_parked) {
++        bool have_prev = false, mtp_restored = false;
 +        if (use_disk) {
-+            if (!disk_ckpt.mtp_ok) mtp_live = false;
-+            have_prev = true;
++            mtp_restored = disk_ckpt.mtp_ok;
 +            reused = (int)disk_ckpt.toks.size();
 +            live = disk_ckpt.toks;
 +            live_imgs = new_live_imgs;
@@ -941,8 +1016,45 @@ index 2abdac2eb..b4dccb53b 100644
 +        } else if (use_parked) {
              best_parked->used = ++park_clock;
              park_live(best_parked);
-             if (!best_parked_ckpt->mtp_ok) mtp_live = false;
-@@ -989,6 +1406,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+-            if (!best_parked_ckpt->mtp_ok) mtp_live = false;
+-            have_prev = true;
+             const double tr0 = now_s();
+-            const size_t h2d_bytes = ncx_park_restore(e, *best_parked, *best_parked_ckpt);
++            const size_t h2d_bytes = ncx_park_restore(e, *best_parked, *best_parked_ckpt, mtp_restored);
+             reused = (int)best_parked_ckpt->toks.size();
+             live = best_parked_ckpt->toks;
+             live_imgs = new_live_imgs;
+@@ -844,9 +1264,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             std::printf("RESUME %d\n", reused);
+         } else if (best) {
+             if (conv_on && live.size() > best->toks.size() && (int)(live.size() - ncx_lcp(live, ids, live.size())) >= conv_min_tokens) park_live();
+-            if (!best->mtp_ok) mtp_live = false;
+-            have_prev = true;
+-            ncx_ckpt_restore(e, *best);
++            mtp_restored = ncx_ckpt_restore(e, *best);
+             reused = (int)best->toks.size();
+             const_cast<NcxCkpt*>(best)->used = ++clock;
+             live.resize((size_t)reused);  // KV beyond the resume point is about to be overwritten
+@@ -863,7 +1281,17 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             cks.clear();
+         }
+         live.insert(live.end(), ids.begin() + reused, ids.end());
+-        if (mtp_live) e.mtp_begin_request(ids.data(), (int)ids.size());
++        if (mtp_live) {
++            // A restored target checkpoint may have no usable MTP state. The
++            // next prompt token supplies a fresh hidden row, so start the ring
++            // at the resume position and build it from the uncached suffix.
++            // The target still verifies every draft token.
++            if (!mtp_restored) e.mtp.reset_ring(reused);
++            have_prev = mtp_restored;
++            e.mtp_begin_request(ids.data(), (int)ids.size());
++        } else if (e.mtp.loaded) {
++            e.mtp.reset_ring(0);
++        }
+         // ---- prefill ----
+         const int n = (int)ids.size();
+         live_prompt_len = n;
+@@ -989,6 +1417,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              add_ckpt();  // the same prompt sent again goes on from here (already taken when the read was planned: then only its age changes)
              std::printf("DONE 0 %d %.2f 0.00 stopped 0 0 %d 0 0\n", n, pp_ms, reused);
              std::fflush(stdout);
@@ -950,7 +1062,7 @@ index 2abdac2eb..b4dccb53b 100644
              continue;
          }
          add_ckpt();  // end of prompt
-@@ -997,6 +1415,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -997,6 +1426,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::printf("DONE 0 %d %.2f 0.00 length 0 0 %d %llu %llu\n", n, pp_ms, reused, (unsigned long long)(e.tier.hits - h0),
                          (unsigned long long)(e.tier.hits - h0 + e.tier.misses - m0));
              std::fflush(stdout);
@@ -958,7 +1070,7 @@ index 2abdac2eb..b4dccb53b 100644
              continue;
          }
          // ---- decode ----
-@@ -1127,6 +1546,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -1127,6 +1557,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::fprintf(stderr, "[ncx] spec: pred %llu/%llu accepted, lookup %llu/%llu accepted, %d tokens in %.0f ms\n", pred_accepted, pred_drafted, look_accepted, look_drafted,
                           gen_cnt, tg_ms);
          std::fflush(stdout);

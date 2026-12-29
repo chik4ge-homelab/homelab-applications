@@ -630,8 +630,8 @@
     },
     {
       "type": "timeseries",
-      "title": "DFlash2 draft acceptance ratio",
-      "description": "Accepted DFlash2 draft tokens divided by offered draft tokens.",
+      "title": "MTP draft acceptance ratio",
+      "description": "Accepted MTP draft tokens divided by offered MTP draft tokens. No value is shown when no drafts are offered.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -639,7 +639,7 @@
       "gridPos": {
         "x": 0,
         "y": 25,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
@@ -701,6 +701,89 @@
     },
     {
       "type": "timeseries",
+      "title": "MTP draft tokens per second",
+      "description": "MTP tokens offered and accepted per second. Zero indicates no drafts in the selected interval.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PAE45454D0EDB9216"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 25,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: tok/s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "sum by (pod) (rate(strata:drafts_offered_total{job=\"llama-cpp\"}[$__rate_interval]))",
+          "legendFormat": "offered {{pod}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PAE45454D0EDB9216"
+          },
+          "editorMode": "code",
+          "expr": "sum by (pod) (rate(strata:drafts_accepted_total{job=\"llama-cpp\"}[$__rate_interval]))",
+          "legendFormat": "accepted {{pod}}",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "id": 29
+    },
+    {
+      "type": "timeseries",
       "title": "Requests in progress",
       "description": "Current processing and deferred request counts.",
       "datasource": {
@@ -708,9 +791,9 @@
         "uid": "PAE45454D0EDB9216"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 25,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
