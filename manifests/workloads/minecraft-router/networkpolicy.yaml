@@ -46,6 +46,11 @@ spec:
           podSelector:
             matchLabels:
               app: minecraft-vanilla-local
+      ports:
+        - protocol: TCP
+          port: 25565
+    # The Velocity Service translates 25565 to the Pod's 25577.
+    - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: minecraft-cube
@@ -54,7 +59,7 @@ spec:
               app: minecraft-cube-proxy-minecraft-proxy
       ports:
         - protocol: TCP
-          port: 25565
+          port: 25577
     # ProxyGroup allocates proxy ports for each egress target.
     - to:
         - namespaceSelector:
