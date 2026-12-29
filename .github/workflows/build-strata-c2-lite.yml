@@ -30,11 +30,11 @@ jobs:
       - name: Check out homelab config
         uses: actions/checkout@v7
 
-      - name: Check out pinned C2-Lite source
+      - name: Check out pinned Antchonk source
         uses: actions/checkout@v7
         with:
-          repository: Makdok/strata-c2-lite
-          ref: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
+          repository: Makdok/antchonk
+          ref: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
           path: .strata-c2-lite-src
           persist-credentials: false
 
@@ -42,12 +42,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C .strata-c2-lite-src rev-parse HEAD)" = 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
+          test "$(git -C .strata-c2-lite-src rev-parse HEAD)" = 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
           base=$(sed -n 's/^runtime_base: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
           grep -Fq "ARG RUNTIME_IMAGE=$base" manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
-          grep -Fx 'source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
+          grep -Fx 'source_repo: https://github.com/Makdok/antchonk' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
+          grep -Fx 'source_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
+          grep -Fx 'source_tag: v0.3' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
 
-      - name: Apply pinned Linux C2-Lite build integration
+      - name: Apply pinned Linux C2 compatibility integration
         shell: bash
         run: |
           set -euo pipefail
@@ -130,7 +132,7 @@ jobs:
           push: true
           tags: ghcr.io/chik4ge-homelab/strata-c2-lite:${{ github.sha }}
           build-args: |
-            STRATA_COMMIT=77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
+            STRATA_COMMIT=4501476ca6b09dbc22c2f36d5d2bba28e2986f50
             CUDA_ARCHITECTURES=86
             BUILD_HY4=0
             BUILD_INKLING=0

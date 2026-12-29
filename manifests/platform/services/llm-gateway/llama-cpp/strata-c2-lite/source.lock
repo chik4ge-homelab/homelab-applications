@@ -1,12 +1,14 @@
-source_repo: https://github.com/Makdok/strata-c2-lite
-source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
-upstream_base_commit: b931c30634583e5db46bb8ef95433b13d588c249
+source_repo: https://github.com/Makdok/antchonk
+source_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+source_tag: v0.3
+upstream_base_commit: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+# Upstream renamed this source to antchonk at v0.3; the deployed model/API/image names remain compatible.
 # The NCX-only build overlays the native engine and terminal/serve on this runtime.
 # Use the full build when changing the upstream pin, runtime dependencies or other terminal files.
 runtime_base: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
 target_platform: linux-x86_64
 cuda_architecture: sm_86
-integration_patch_sha256: 4b568eff162951bae3994b76d3bc85a614058e48519ea502291d9e45671511fa
+integration_patch_sha256: 07a34420b4042f0ccf9e34303504cf434990db094fcba636cae6c64d09b426c6
 image_commit: 278c991f69e5f790b21628705e4475b172c47287
 image_digest: sha256:2cec6f57f41c265b3d38839f6a70fa3bbb25084ed3a04fb99bc45a2bfbaf5ac3
 

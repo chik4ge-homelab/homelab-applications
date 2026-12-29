@@ -1,5 +1,5 @@
 diff --git a/engine/include/strata/core/conversation_cache.hpp b/engine/include/strata/core/conversation_cache.hpp
-index f4829701a..0259514fc 100644
+index f482970..0259514 100644
 --- a/engine/include/strata/core/conversation_cache.hpp
 +++ b/engine/include/strata/core/conversation_cache.hpp
 @@ -54,7 +54,9 @@ inline bool conv_cache_gdsf_env() noexcept {
@@ -14,7 +14,7 @@ index f4829701a..0259514fc 100644
  
  struct ConversationCheckpoint {
 diff --git a/engine/include/strata/core/conversation_file.hpp b/engine/include/strata/core/conversation_file.hpp
-index fd516faf2..ec3ac2508 100644
+index fd516fa..ec3ac25 100644
 --- a/engine/include/strata/core/conversation_file.hpp
 +++ b/engine/include/strata/core/conversation_file.hpp
 @@ -222,6 +222,9 @@ struct SessionReadLimits {
@@ -28,11 +28,11 @@ index fd516faf2..ec3ac2508 100644
      // the most bytes of each running-state array (gdn, ple, tails, dead, block_pos), live and per checkpoint
      std::array<uint64_t, 5> max_state_bytes{UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
 diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
-index 422cf59c2..1a5fabdee 100644
+index d7ba601..6e82565 100644
 --- a/engine/include/strata/core/conversation_spill.hpp
 +++ b/engine/include/strata/core/conversation_spill.hpp
-@@ -71,7 +71,8 @@ inline uint64_t spill_default_budget(uint64_t free_bytes, uint64_t floor_bytes)
-     return b;
+@@ -81,7 +81,8 @@ inline uint64_t spill_start_cap(uint64_t free_bytes, int64_t flag_mib, uint64_t
+     return spill_default_budget(free_bytes, floor_bytes);
  }
  
 -/// What the tier holds and has promised: `used` (written entries) + `reserved` (writes in flight) never pass `cap`.
@@ -41,7 +41,7 @@ index 422cf59c2..1a5fabdee 100644
  struct SpillBudget {
      uint64_t cap = 0, used = 0, reserved = 0;
      bool reserve(uint64_t n) {
-@@ -79,6 +80,17 @@ struct SpillBudget {
+@@ -89,6 +90,17 @@ struct SpillBudget {
          reserved += n;
          return true;
      }
@@ -59,7 +59,7 @@ index 422cf59c2..1a5fabdee 100644
      /// A write ended: its reservation goes; `written` bytes stay (0 when it failed).  A file larger than its reservation is
      /// the caller's to remove when used would pass the cap (fits_after).
      void finish(uint64_t reserved_n, uint64_t written) {
-@@ -434,6 +446,160 @@ public:
+@@ -448,6 +460,160 @@ public:
          return true;
      }
  
@@ -220,7 +220,7 @@ index 422cf59c2..1a5fabdee 100644
      /// The entry and the prefix it gives `prompt`, by the RAM cache's rule (ConversationCache::best): its live state or a
      /// checkpoint, same pictures, same steering; ties prefer the newest.  Reach it by `serial` (find / take_serial).
      template <class Token>
-@@ -807,6 +973,44 @@ private:
+@@ -868,6 +1034,44 @@ private:
              }
          }
          std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t != b.t ? a.t < b.t : a.e.serial < b.e.serial; });
@@ -266,7 +266,7 @@ index 422cf59c2..1a5fabdee 100644
              f.e.serial = prefix | f.e.serial;
              if (peer && index_locked(f.e.serial) != SIZE_MAX) continue;   // (listed by an earlier look)
 diff --git a/engine/src/core/conversation_file.cpp b/engine/src/core/conversation_file.cpp
-index 7b9acbbf7..27810ede5 100644
+index 7b9acbb..27810ed 100644
 --- a/engine/src/core/conversation_file.cpp
 +++ b/engine/src/core/conversation_file.cpp
 @@ -775,8 +775,12 @@ bool get_checkpoint(In& in, ConversationCheckpoint& c) {
@@ -285,7 +285,7 @@ index 7b9acbbf7..27810ede5 100644
      if (!in.i64(s.layer_lo) || !in.i64(s.layer_hi) || !in.u64(cvec)) return false;
      if (in.limits.layer_range &&
 diff --git a/engine/src/nemochonk/CMakeLists.txt b/engine/src/nemochonk/CMakeLists.txt
-index 579245a87..3e3cc8908 100644
+index 579245a..3e3cc89 100644
 --- a/engine/src/nemochonk/CMakeLists.txt
 +++ b/engine/src/nemochonk/CMakeLists.txt
 @@ -225,9 +225,9 @@ target_compile_options(ncx_kern PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-O3 --expt-re
@@ -302,7 +302,7 @@ index 579245a87..3e3cc8908 100644
    $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<BOOL:${NEMOCHONK_PTXAS_VERBOSE}>>:--ptxas-options=-v>)
 diff --git a/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp b/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp
 new file mode 100644
-index 000000000..8a36c890a
+index 0000000..8a36c89
 --- /dev/null
 +++ b/engine/src/nemochonk/ncx/ncx_cgroup_memory.hpp
 @@ -0,0 +1,35 @@
@@ -342,19 +342,19 @@ index 000000000..8a36c890a
 +
 +}  // namespace ncx
 diff --git a/engine/src/nemochonk/ncx/ncx_main.cu b/engine/src/nemochonk/ncx/ncx_main.cu
-index 9a5012d5e..a409053a3 100644
+index 9ef7a5c..5b68240 100644
 --- a/engine/src/nemochonk/ncx/ncx_main.cu
 +++ b/engine/src/nemochonk/ncx/ncx_main.cu
-@@ -12,6 +12,8 @@
- //   ncx dumptaps --model PACK --ids ... --taps DIR    streams after every block (first 24 tokens), float32
- #include "nc_kernels.cuh"
+@@ -15,6 +15,8 @@
+ #include "strata/core/serve_stop_bound.hpp"
  #include "ncx_arch.hpp"
+ #include "ncx_prefill_clamp.hpp"
 +#include "ncx_cgroup_memory.hpp"
 +#include "ncx_mtp_resume.hpp"
  #include "ncx_cpu_expert.hpp"
  #include "ncx_kernels.hpp"
  #include "ncx_c2_experts_pp.hpp"
-@@ -27,12 +29,15 @@
+@@ -30,12 +32,15 @@
  #include "ncx_peer.hpp"
  #include "ncx_vision.hpp"
  #include "nc_pdl.cuh"
@@ -370,7 +370,7 @@ index 9a5012d5e..a409053a3 100644
  #include <atomic>
  #include <chrono>
  #include <condition_variable>
-@@ -174,23 +179,28 @@ static double ncx_host_avail_bytes() {
+@@ -180,23 +185,28 @@ static double ncx_host_avail_bytes() {
      const bool cg_v2 = read_u64("/sys/fs/cgroup/memory.max", lim) && read_u64("/sys/fs/cgroup/memory.current", cur);
      const bool cg_v1 = !cg_v2 && read_u64("/sys/fs/cgroup/memory/memory.limit_in_bytes", lim) && read_u64("/sys/fs/cgroup/memory/memory.usage_in_bytes", cur);
      if ((cg_v2 || cg_v1) && lim > 0 && lim < (1ull << 60)) {
@@ -406,7 +406,7 @@ index 9a5012d5e..a409053a3 100644
          if (avail <= 0.0 || cg_avail < avail) avail = cg_avail;
      }
      return avail;
-@@ -5948,6 +5958,9 @@ int main(int argc, char** argv) {
+@@ -6016,6 +6026,9 @@ int main(int argc, char** argv) {
      }
      int cpu_experts_arg = -1, prefix_cache_arg = 1, max_ckpts_arg = 12;
      int conv_cache_mib_arg = 0, conv_cache_slots_arg = 12, conv_cache_min_tokens_arg = 1024;
@@ -416,7 +416,7 @@ index 9a5012d5e..a409053a3 100644
      std::string predict_arg;
      int spec_arg = -1;
      bool no_mtp_arg = false, no_look_arg = false, no_pred_arg = false;
-@@ -6018,6 +6031,11 @@ int main(int argc, char** argv) {
+@@ -6086,6 +6099,11 @@ int main(int argc, char** argv) {
          else if (a == "--conversation-cache-mib") conv_cache_mib_arg = std::atoi(nx().c_str());
          else if (a == "--conversation-cache-slots") conv_cache_slots_arg = std::atoi(nx().c_str());
          else if (a == "--conversation-cache-min-tokens") conv_cache_min_tokens_arg = std::atoi(nx().c_str());
@@ -428,20 +428,24 @@ index 9a5012d5e..a409053a3 100644
          else if (a == "--vision") vision_pack = nx();
          else if (a == "--vision-mode") vision_mode = nx();
          else if (a == "--image") image_path = nx();
-@@ -6184,6 +6202,10 @@ int main(int argc, char** argv) {
-     if (!e.load(model, ctx, tmax)) return 1;
-     if (!dmtp_path.empty() && !e.load_dmtp(dmtp_path)) return 1;
+@@ -6268,8 +6286,12 @@ int main(int argc, char** argv) {
+         e.mtp.pack.close();
+     }
      if (cmd == "serve") {
+-        // greedy requests are decoded speculatively (draft from the request's predicted output and the history) when expected hit mass in VRAM reaches 40% (below that the CPU experts matter more and are kept); --spec 0|1 overrides.
+-        // In --peer-pool mode GPU0's local hot pool determines synchronous verify misses, so gate auto spec on local expected-hit coverage (#10765).
 +        if (conv_spill_persist_arg && (conv_spill_dir_arg.empty() || conv_spill_mib_arg <= 0 || conv_spill_min_free_mib_arg < 0 || conv_spill_min_tokens_arg < 16)) {
 +            std::fprintf(stderr, "[ncx] persistent conversation cache needs --conversation-spill-dir, positive --conversation-spill-mib, and valid floor/min-tokens\n");
 +            return 2;
 +        }
-         // greedy requests are decoded speculatively (draft from the request's predicted output and the history) when at least 40% of the experts are in the VRAM pool (below that the CPU experts matter more and are kept); --spec 0|1 overrides.
-         // In --peer-pool mode GPU0's local hot pool determines synchronous verify misses, so gate auto spec on local pool coverage (#10765).
++        // Greedy requests are speculated when expected expert-hit mass in VRAM reaches 40%; --spec 0|1 overrides.
++        // In --peer-pool mode GPU0's local hot pool determines synchronous verify misses, so gate auto spec on expected local-hit coverage (#10765).
          const double covered = e.tier.full ? 1.0 : (double)(e.tier.nslots - e.tier.nscratch + e.peer_expert_count) / (double)std::max<size_t>(1, e.pack.experts.size());
-@@ -6193,7 +6215,9 @@ int main(int argc, char** argv) {
+         const size_t local_total = e.pack.experts.size() > (size_t)e.peer_expert_count ? (e.pack.experts.size() - (size_t)e.peer_expert_count) : 1;
+         const double local_covered = e.tier.full ? 1.0 : (double)e.tier.nhot / (double)local_total;
+@@ -6295,7 +6317,9 @@ int main(int argc, char** argv) {
          if (g_serve_spec) gdp_hist_setup(e);
-         std::fprintf(stderr, "[ncx] serve: speculative decode %s (experts in VRAM %.0f%%)\n", g_serve_spec ? "on" : "off", 100.0 * covered);
+         std::fprintf(stderr, "[ncx] serve: speculative decode %s (experts in VRAM %.0f%%, expected hit mass %.0f%%)\n", g_serve_spec ? "on" : "off", 100.0 * covered, 100.0 * covered_hit);
          return run_serve_ncx(e, tmax, prefix_cache_arg != 0, max_ckpts_arg, vision_pack.empty() ? nullptr : &vision_enc,
 -                             conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg);
 +                             conv_cache_mib_arg, conv_cache_slots_arg, conv_cache_min_tokens_arg,
@@ -449,10 +453,10 @@ index 9a5012d5e..a409053a3 100644
 +                             conv_spill_min_free_mib_arg, conv_spill_min_tokens_arg, model, vision_pack, vision_mode);
      }
      if (cmd == "image") {
-         // image --vision VPACK [--vision-mode auto|gpu|cpu] --image PATH --ids-file F (prompt ids with the [IMG]=10 placeholders) --gen N
+         // image --vision VPACK [--vision-mode auto|gpu|demand|cpu] --image PATH --ids-file F (prompt ids with the [IMG]=10 placeholders) --gen N
 diff --git a/engine/src/nemochonk/ncx/ncx_mtp_resume.hpp b/engine/src/nemochonk/ncx/ncx_mtp_resume.hpp
 new file mode 100644
-index 000000000..43085b81f
+index 0000000..43085b8
 --- /dev/null
 +++ b/engine/src/nemochonk/ncx/ncx_mtp_resume.hpp
 @@ -0,0 +1,15 @@
@@ -472,7 +476,7 @@ index 000000000..43085b81f
 +}
 +} // namespace ncx
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
-index 2abdac2eb..5f183ed11 100644
+index 2620755..d6dc216 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
 @@ -96,7 +96,7 @@ static void ncx_ckpt_save(Engine& e, NcxCkpt& c, const uint8_t* staged = nullptr
@@ -508,7 +512,7 @@ index 2abdac2eb..5f183ed11 100644
  }
  
  static size_t ncx_lcp(const std::vector<int>& a, const std::vector<int>& b, size_t lim) {
-@@ -239,7 +246,7 @@ static void ncx_park_save(Engine& e, NcxParkedConv& p, const std::vector<int>& l
+@@ -249,7 +256,7 @@ static void ncx_park_save(Engine& e, NcxParkedConv& p, const std::vector<int>& l
      CK(cudaStreamSynchronize(e.st));
  }
  
@@ -517,7 +521,7 @@ index 2abdac2eb..5f183ed11 100644
      const int pc = (int)ck.toks.size();
      e.reset();
      e.mtp.reset_ring(0);
-@@ -277,11 +284,183 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
+@@ -287,11 +294,183 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
          e.mtp.ring_max_written = p.mtp_ring_max;
          h2d_bytes += p.mtp_ring.size();
      }
@@ -702,7 +706,7 @@ index 2abdac2eb..5f183ed11 100644
  // host sampler over the top candidates of one logits row (temperature, top_k, top_p, min_p)
  static int ncx_sample(const std::vector<float>& lg, float temp, float top_p, float min_p, int top_k, std::mt19937_64& rng) {
      const int NC = 512;
-@@ -502,7 +681,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
+@@ -564,7 +743,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
  }
  
  static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, NcxVision* vis,
@@ -711,10 +715,10 @@ index 2abdac2eb..5f183ed11 100644
 +                         bool spill_persist, const std::string& spill_dir, int spill_mib, int spill_min_free_mib,
 +                         int spill_min_tokens, const std::string& model_path, const std::string& vision_path,
 +                         const std::string& vision_mode) {
+     tmax = ncx::clamp_prefill_tmax(tmax, e.Tmax);
      struct Q {
          std::mutex mu;
-         std::condition_variable cv;
-@@ -537,12 +719,97 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -600,12 +782,97 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          std::fprintf(stderr, "[ncx] serve: host-RAM conversation cache ON (%d MiB, %d slots, min %d tokens)\n",
                       conv_cache_mib, conv_cache_slots, conv_min_tokens);
      }
@@ -745,7 +749,7 @@ index 2abdac2eb..5f183ed11 100644
 +        bool identity_ok = !files.empty() && strata::core::session_model_fingerprint(files, disk_id.model, why);
 +        if (identity_ok) {
 +            strata::core::SessionConfig cfg;
-+            cfg.engine_version = std::string("ncx-c2-persist-v1/") + NCX_VERSION + "/77e9195b9e97b997fec0693a8ef51cb1fdebe6f5";
++            cfg.engine_version = std::string("ncx-c2-persist-v1/") + NCX_VERSION + "/4501476ca6b09dbc22c2f36d5d2bba28e2986f50";
 +            cfg.backend = "cuda";
 +            cfg.kv = nc_kv_type_name(e.kv_type);
 +            cfg.max_context = e.max_ctx;
@@ -803,7 +807,7 @@ index 2abdac2eb..5f183ed11 100644
 +        }
 +        if (!disk_on) std::fprintf(stderr, "[ncx] disk-conv: disabled (safe fallback to prompt prefill): %s\n", why.empty() ? "identity unavailable" : why.c_str());
 +    }
-     if (!vis && e.pack.is_gguf && !(std::getenv("NCX_SERVE_WARM") && std::atoi(std::getenv("NCX_SERVE_WARM")) == 0)) e.c2_warm(tmax, g_serve_spec ? e.acfg.spec_max_t : 0);
+     if ((!vis || vis->on_demand()) && e.pack.is_gguf && !(std::getenv("NCX_SERVE_WARM") && std::atoi(std::getenv("NCX_SERVE_WARM")) == 0)) e.c2_warm(tmax, g_serve_spec ? e.acfg.spec_max_t : 0);
      std::printf("INFO engine=ncx-serve-0 arch=nemochonk backend=cuda gpus=1 blocks=44 vocab=%d chunk=%d vram_experts=%d/%d expert_slots=%d experts=%d "
 -                "expert_cache_mib=%d mtp=%d images=%d prefix_cache=%d conversation_cache_mib=%d conversation_cache_slots=%d\n",
 +                "expert_cache_mib=%d mtp=%d images=%d prefix_cache=%d conversation_cache_mib=%d conversation_cache_slots=%d disk_conversation_cache_mib=%d\n",
@@ -811,10 +815,10 @@ index 2abdac2eb..5f183ed11 100644
                  (int)e.pack.experts.size(), 0, e.mtp.loaded ? 1 : 0, vis ? 1 : 0, prefix_cache ? 1 : 0,
 -                conv_on ? conv_cache_mib : 0, conv_on ? conv_cache_slots : 0);
 +                conv_on ? conv_cache_mib : 0, conv_on ? conv_cache_slots : 0, disk_on ? spill_mib : 0);
-     std::printf("READY %d stop\n", e.max_ctx);
+     std::printf("READY %d stop hold\n", e.max_ctx);
      std::fflush(stdout);
  
-@@ -655,6 +922,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -725,6 +992,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          cks.push_back(std::move(c));
      };
  
@@ -905,7 +909,7 @@ index 2abdac2eb..5f183ed11 100644
      uint64_t gen_seq = 0;
      for (;;) {
          std::string line;
-@@ -735,6 +1086,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -833,6 +1184,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
                  if (!ncx_hash_file(image_paths[k], req_img_h[k], req_img_b[k])) {
                      req_img_h[k] = 0;
                      req_img_b[k] = 0;
@@ -915,7 +919,7 @@ index 2abdac2eb..5f183ed11 100644
                  }
              }
          }
-@@ -762,7 +1116,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -860,7 +1214,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              }
          }
          const bool use_parked = best_parked && best_parked_ckpt && (!best || best_parked_ckpt->toks.size() > best->toks.size());
@@ -968,21 +972,24 @@ index 2abdac2eb..5f183ed11 100644
          const size_t chosen_pc = chosen ? chosen->toks.size() : 0;
          std::vector<NcxImgSig> new_live_imgs;
          bool has_new_img_tokens = false;
-@@ -796,7 +1194,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
-                 const int nt = gh * gw;
+@@ -899,7 +1297,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+                 std::fprintf(stderr, "[ncx] picture %dx%d: %d tokens in %.2f s (%.2f in the reader)\n", iw, ih, nt, now_s() - tv, vis->last_ms[3] / 1000.0);
                  total_new += (size_t)nt;
                  all.insert(all.end(), emb.begin(), emb.end());
 -                new_live_imgs.push_back(NcxImgSig{req_img_h[k], req_img_b[k], nt});
 +                new_live_imgs.push_back(NcxImgSig{req_img_h[k], 0, nt});
              }
+             if (vis->on_gpu() && !e.pp_on && (bad || total_new)) e.restore_hot_pool_after_kv();
              if (bad) { std::fflush(stdout); continue; }
-             size_t n10_tail = 0;
-@@ -814,14 +1212,35 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -917,16 +1315,36 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+             e.img_active = has_new_img_tokens;
          }
          const double t0 = now_s();
-         bool mtp_live = e.mtp.loaded && g_serve_spec && !has_new_img_tokens;  // the MTP cells are kept in step through this request
+-        // the MTP cells are kept in step through this request. On the rows of a picture they see the placeholder token instead of the picture: its proposals may be worse, never the answer
+-        bool mtp_live = e.mtp.loaded && g_serve_spec;
 -        bool have_prev = false;
 -        if (use_parked) {
++        bool mtp_live = e.mtp.loaded && g_serve_spec && !has_new_img_tokens;  // the MTP cells are kept in step through this request
 +        bool have_prev = false, mtp_restored = false;
 +        if (use_disk) {
 +            mtp_restored = disk_ckpt.mtp_ok;
@@ -1018,7 +1025,7 @@ index 2abdac2eb..5f183ed11 100644
              reused = (int)best_parked_ckpt->toks.size();
              live = best_parked_ckpt->toks;
              live_imgs = new_live_imgs;
-@@ -844,9 +1263,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -949,9 +1367,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::printf("RESUME %d\n", reused);
          } else if (best) {
              if (conv_on && live.size() > best->toks.size() && (int)(live.size() - ncx_lcp(live, ids, live.size())) >= conv_min_tokens) park_live();
@@ -1029,7 +1036,7 @@ index 2abdac2eb..5f183ed11 100644
              reused = (int)best->toks.size();
              const_cast<NcxCkpt*>(best)->used = ++clock;
              live.resize((size_t)reused);  // KV beyond the resume point is about to be overwritten
-@@ -863,7 +1280,17 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -968,7 +1384,17 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              cks.clear();
          }
          live.insert(live.end(), ids.begin() + reused, ids.end());
@@ -1048,7 +1055,7 @@ index 2abdac2eb..5f183ed11 100644
          // ---- prefill ----
          const int n = (int)ids.size();
          live_prompt_len = n;
-@@ -989,6 +1416,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -1091,6 +1517,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              add_ckpt();  // the same prompt sent again goes on from here (already taken when the read was planned: then only its age changes)
              std::printf("DONE 0 %d %.2f 0.00 stopped 0 0 %d 0 0\n", n, pp_ms, reused);
              std::fflush(stdout);
@@ -1056,7 +1063,7 @@ index 2abdac2eb..5f183ed11 100644
              continue;
          }
          add_ckpt();  // end of prompt
-@@ -997,6 +1425,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -1099,6 +1526,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::printf("DONE 0 %d %.2f 0.00 length 0 0 %d %llu %llu\n", n, pp_ms, reused, (unsigned long long)(e.tier.hits - h0),
                          (unsigned long long)(e.tier.hits - h0 + e.tier.misses - m0));
              std::fflush(stdout);
@@ -1064,7 +1071,7 @@ index 2abdac2eb..5f183ed11 100644
              continue;
          }
          // ---- decode ----
-@@ -1127,6 +1556,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -1245,6 +1673,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::fprintf(stderr, "[ncx] spec: pred %llu/%llu accepted, lookup %llu/%llu accepted, %d tokens in %.0f ms\n", pred_accepted, pred_drafted, look_accepted, look_drafted,
                           gen_cnt, tg_ms);
          std::fflush(stdout);
@@ -1073,7 +1080,7 @@ index 2abdac2eb..5f183ed11 100644
      rd.detach();
      return 0;
 diff --git a/terminal/serve/prometheus.py b/terminal/serve/prometheus.py
-index 3085373d6..f4c8948f3 100644
+index 3085373..f4c8948 100644
 --- a/terminal/serve/prometheus.py
 +++ b/terminal/serve/prometheus.py
 @@ -50,12 +50,29 @@ class Latencies:
@@ -1121,10 +1128,10 @@ index 3085373d6..f4c8948f3 100644
      return "\n".join(out) + "\n"
  
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 54ac98a23..3c2185689 100644
+index 79526eb..1187bb9 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -6943,9 +6943,14 @@ class Service:
+@@ -6961,9 +6961,14 @@ class Service:
              ("strata:conversation_cache_evictions_total", "counter", "Parked conversations evicted", cc["evictions"]),
          ]
          refused = "strata:conversation_cache_refused_total"
@@ -1140,7 +1147,7 @@ index 54ac98a23..3c2185689 100644
  
      def v1_status(self) -> dict:
          """GET /v1/status: what this server is and does, for a client that would rather ask than guess (a front-end
-@@ -8123,6 +8128,7 @@ class Service:
+@@ -8161,6 +8166,7 @@ class Service:
                                  n += 1
                                  if first_engine_token_s is None:
                                      first_engine_token_s = round(time.perf_counter() - waiting, 3)
@@ -1148,7 +1155,7 @@ index 54ac98a23..3c2185689 100644
                                      with self.status_lock:
                                          row = self.terminal_requests.get(request_id)
                                          if row is not None:
-@@ -8629,9 +8635,9 @@ class Service:
+@@ -8671,9 +8677,9 @@ class Service:
                                  t["decode_ms"] += last.get("decode_ms") or 0.0
                                  t["drafts_offered"] += last.get("drafts_offered") or 0
                                  t["drafts_accepted"] += last.get("drafts_accepted") or 0
@@ -1162,7 +1169,7 @@ index 54ac98a23..3c2185689 100644
                                  if fresh is not None and fresh is not before:      # the engine's clock for THIS request
                                      timings = request_timings(seen, n, last)
 diff --git a/terminal/serve/test_prometheus.py b/terminal/serve/test_prometheus.py
-index 40922a2f3..6eb7bcf49 100644
+index 40922a2..6eb7bcf 100644
 --- a/terminal/serve/test_prometheus.py
 +++ b/terminal/serve/test_prometheus.py
 @@ -140,6 +140,10 @@ class Endpoint(unittest.TestCase):
@@ -1223,7 +1230,7 @@ index 40922a2f3..6eb7bcf49 100644
          self.assertEqual(after["vllm:request_success_total"], 3)      # each one, not only the last to finish
          self.assertEqual(after["vllm:e2e_request_latency_seconds_count"], 3)
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
-index 1e4df57b8..fe242c409 100644
+index 1e4df57..fe242c4 100644
 --- a/tools/docker/Dockerfile.src
 +++ b/tools/docker/Dockerfile.src
 @@ -42,6 +42,8 @@ ARG BUILD_HY4=1
