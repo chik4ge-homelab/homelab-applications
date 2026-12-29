@@ -1,0 +1,12 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: minecraft-vanilla-local-router-proxy
+  namespace: minecraft-vanilla-local
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: TCPRoute
+      name: minecraft-vanilla-local
+  proxyProtocol:
+    version: V2
