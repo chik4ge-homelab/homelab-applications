@@ -10,11 +10,11 @@
     },
     "miniaturia.cube-region.org": {
       "backend": "cube-vm.minecraft-shared.svc.cluster.local:25565",
-      "proxy-protocol": false
+      "proxy-protocol": true
     },
     "cocricot.cube-region.org": {
       "backend": "cube-vm.minecraft-shared.svc.cluster.local:25565",
-      "proxy-protocol": false
+      "proxy-protocol": true
     }
   }
 }
