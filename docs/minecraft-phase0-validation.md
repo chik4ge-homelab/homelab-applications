@@ -64,6 +64,12 @@ prove successful login.
 
 ## Cutover and rollback
 
+Run `python3 scripts/minecraft-phase0-preflight.py` before cutover. This
+read-only check compares authoritative DNS records and live Kubernetes specs
+with the rollback snapshots, and checks the router and route health. It
+requires `dig` and the current `kubectl` context. It does not verify DNS
+provider TTL settings, authenticated gameplay or client source addresses.
+
 The public route and DNS are unchanged. Snapshots of the current public
 configuration are in `minecraft-phase0-routing-backup-2026-12-29.json` and
 `minecraft-phase0-dns-backup-2026-12-29.json`. Refresh the snapshots before
