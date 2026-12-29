@@ -84,6 +84,8 @@ def main():
     parser.add_argument("--port", type=int, default=32565)
     parser.add_argument("--source-ip", default="203.0.113.4")
     parser.add_argument("--host", choices=list(HOSTS), action="append")
+    parser.add_argument("--trailing-dot", action="store_true",
+                        help="send a fully qualified hostname with a trailing dot")
     parser.add_argument("--login-challenge", action="store_true",
                         help="send an unauthenticated login start; may trigger rate limits")
     args = parser.parse_args()
@@ -91,7 +93,8 @@ def main():
     failed = False
     for host in args.host or HOSTS:
         try:
-            result = probe(args.port, host, HOSTS[host], source, args.login_challenge)
+            address = host + "." if args.trailing_dot else host
+            result = probe(args.port, address, HOSTS[host], source, args.login_challenge)
             if args.login_challenge and not result["encryption_challenge"]:
                 failed = True
             print(json.dumps({"host": host, **result}))

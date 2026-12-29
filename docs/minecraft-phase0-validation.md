@@ -13,7 +13,8 @@ kubectl port-forward -n envoy-gateway "svc/$service" 32565:25565 --address 127.0
 ```
 
 In another terminal run `python3 scripts/minecraft-phase0-probe.py` for
-status responses. An encryption challenge is only the beginning of login.
+status responses. Add `--trailing-dot` to test fully qualified handshake names.
+An encryption challenge is only the beginning of login.
 The optional `--login-challenge` sends an unauthenticated login start and may
 trigger rate limits. Select a single host with `--host` and set a synthetic
 source with `--source-ip` when testing address handling. The probe never
@@ -49,6 +50,13 @@ SYN-only capture on the VM during two private status probes with distinct
 synthetic source IPs observed both connections from the same Tailscale
 egress replica. This confirms source aggregation on the tested path.
 The VM configuration was left unchanged.
+
+The four original public endpoints and all four private host routes returned
+the expected versions on 2026-12-29. Private status probes also succeeded
+with a trailing dot on each hostname. The old Vanilla SRV target
+`cube-region.org:25567` returned the old public Paper status. Its hostname
+alone is not a route on the shared listener. Keep that old listener available
+for cached SRV records and remove the old SRV when publishing the new A record.
 
 The router's default global accept rate was 1 connection/s per Pod.
 Eight concurrent Local status probes took up to 2.31 s. After setting
