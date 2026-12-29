@@ -1,24 +1,8 @@
 # Minecraft Phase 0 validation
 
-## Private gateway
-
-The `minecraft-shared-test` Gateway is ClusterIP-only. Its data plane denies
-cluster ingress. Use a loopback port-forward for synthetic PROXY v2 tests.
-
-```sh
-service=$(kubectl get svc -n envoy-gateway \
-  -l gateway.envoyproxy.io/owning-gateway-name=minecraft-shared-test,gateway.envoyproxy.io/owning-gateway-namespace=minecraft-shared \
-  -o jsonpath='{.items[0].metadata.name}')
-kubectl port-forward -n envoy-gateway "svc/$service" 32565:25565 --address 127.0.0.1
-```
-
-In another terminal run `python3 scripts/minecraft-phase0-probe.py` for
-status responses. Add `--trailing-dot` to test fully qualified handshake names.
-An encryption challenge is only the beginning of login.
-The optional `--login-challenge` sends an unauthenticated login start and may
-trigger rate limits. Select a single host with `--host` and set a synthetic
-source with `--source-ip` when testing address handling. The probe never
-completes authentication or supplies account credentials.
+The private test Gateway and Phase 0 probe and preflight scripts were
+removed after the public cutover. The evidence below records the earlier
+validation. The DNS and routing snapshots remain available for rollback.
 
 ## Pre-cutover evidence
 

@@ -16,13 +16,6 @@ spec:
             matchLabels:
               gateway.envoyproxy.io/owning-gateway-name: envoy-gateway-external
               gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: envoy-gateway
-          podSelector:
-            matchLabels:
-              gateway.envoyproxy.io/owning-gateway-name: minecraft-shared-test
-              gateway.envoyproxy.io/owning-gateway-namespace: minecraft-shared
       ports:
         - protocol: TCP
           port: 25565

@@ -7,7 +7,6 @@ resources:
   - pdb.yaml
   - tailscale.yaml
   - referencegrant.yaml
-  - test-gateway.yaml
 configMapGenerator:
   - name: minecraft-router-routes
     files:
