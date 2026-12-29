@@ -1220,6 +1220,47 @@ index 79526eb..bcbfb91 100644
                                  fresh = getattr(self.engine, "last", None)
                                  if fresh is not None and fresh is not before:      # the engine's clock for THIS request
                                      timings = request_timings(seen, n, last)
+diff --git a/terminal/serve/test_ncx_disk_cache_metrics.py b/terminal/serve/test_ncx_disk_cache_metrics.py
+new file mode 100644
+index 0000000..2a88c18
+--- /dev/null
++++ b/terminal/serve/test_ncx_disk_cache_metrics.py
+@@ -0,0 +1,35 @@
++import tempfile
++import unittest
++from pathlib import Path
++
++from serve.server import ConvCacheLog
++
++
++class NcxDiskCacheMetricsTests(unittest.TestCase):
++    def test_persistent_ncx_disk_events_are_reflected_in_cache_metrics(self):
++        lines = [
++            "[ncx] serve: host-RAM conversation cache ON (256 MiB, 1 slots, min 1024 tokens)",
++            "[ncx] disk-conv: persistent cache ready; adopted=2 files=1 used=146.9/24576 MiB min-free=4096 MiB dir=/cache/fp-test",
++            "[ncx] disk-conv: saved 6299 tokens (2 checkpoints, 146.9 MiB) in 378.6 ms; files=1 used=146.9/24576 MiB",
++            "[ncx] conv-cache: parked 6299 tokens (2 ckpts, 146.9 MiB) in 100.0 ms; slots=1/1 used=146.9/256 MiB evictions=0",
++            "[ncx] disk-conv: read 6299 tokens (146.9 MiB file) and restored 120.0 MiB H2D in 500.0 ms",
++        ]
++        with tempfile.TemporaryDirectory() as d:
++            log = Path(d) / "engine.log"
++            log.write_text("\n".join(lines) + "\n", encoding="utf-8")
++            state = ConvCacheLog().poll(str(log), 0)
++
++        self.assertTrue(state["disk_on"])
++        self.assertEqual(state["disk_adopted"], 2)
++        self.assertEqual(state["disk_files"], 1)
++        self.assertEqual(state["disk_mib"], 146.9)
++        self.assertEqual(state["disk_cap_mib"], 24576.0)
++        self.assertEqual(state["disk_writes"], 1)
++        self.assertEqual(state["disk_reads"], 1)
++        self.assertEqual(state["restores"], 1)
++        self.assertEqual(state["last_event"], "restored from disk")
++        self.assertEqual(state["last_tokens"], 6299)
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/terminal/serve/test_prometheus.py b/terminal/serve/test_prometheus.py
 index 40922a2..6eb7bcf 100644
 --- a/terminal/serve/test_prometheus.py
