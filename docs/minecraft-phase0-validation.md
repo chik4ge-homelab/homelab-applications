@@ -20,7 +20,7 @@ trigger rate limits. Select a single host with `--host` and set a synthetic
 source with `--source-ip` when testing address handling. The probe never
 completes authentication or supplies account credentials.
 
-## Evidence and open gates
+## Pre-cutover evidence
 
 On 2026-12-29, all four status responses succeeded through the private
 Gateway. Unknown names and IP literals were rejected. A router Pod was
@@ -38,7 +38,7 @@ An isolated mc-router test confirmed that an unavailable backend, an unknown
 hostname and an IP literal did not reach the healthy backend. This test used
 a mock backend and does not establish in-game behavior.
 
-The old nginx repository also configures port 25565 with plain TCP
+Before the fix, the old nginx repository also configured port 25565 with plain TCP
 forwarding. This suggests source addresses may already be aggregated on the
 old path. Its live configuration and the VM logs were unavailable, so the
 difference in production behavior remains unverified.
@@ -49,7 +49,7 @@ haproxy-protocol disabled and login-ratelimit set to 3000 ms. A short,
 SYN-only capture on the VM during two private status probes with distinct
 synthetic source IPs observed both connections from the same Tailscale
 egress replica. This confirms source aggregation on the tested path.
-The VM configuration was left unchanged.
+The VM configuration was unchanged at that point.
 
 The four original public endpoints and all four private host routes returned
 the expected versions on 2026-12-29. Private status probes also succeeded
@@ -80,37 +80,45 @@ On 2026-12-29, status probes from two distinct public IPv4 origins
 ingress. The live nginx 25565 listener used plain TCP proxying without
 `proxy_bind` or PROXY protocol. The new path also aggregates addresses at
 Tailscale egress. The operator accepted this existing behavior for Phase 0.
-The VM's 3000 ms login throttle remains in effect per observed source IP.
+At that point the VM's 3000 ms login throttle remained in effect per observed source IP.
 
-Before public cutover, preserve authentication and the old ingress. Verify real
-authenticated client joins and reconnects for all four hosts, UUIDs,
-permissions, inventory, resource packs and Forge compatibility. Test
-multiple players and an unavailable backend. Synthetic challenges do not
-prove successful login.
+## Public cutover — 2026-12-29
 
-## Cutover and rollback
+The public TCPRoute now targets `minecraft-shared/minecraft-router`. Envoy
+sends PROXY v2 and the router requires it. The MOD routes send PROXY v2 to
+Velocity, which now accepts it. The VM's existing SSH tunnel uses a private
+HAProxy compatibility service to send PROXY v2 as well. The old nginx sends
+PROXY on both 25565 and 25567 and remains available for cached DNS and rollback.
 
-Run `python3 scripts/minecraft-phase0-preflight.py` before cutover. This
-read-only check compares authoritative DNS records and live Kubernetes specs
-with the rollback snapshots, and checks the router and route health. It
-requires `dig` and the current `kubectl` context. It does not verify DNS
-provider TTL settings, authenticated gameplay or client source addresses.
+The CUBEserver and reverse-proxy changes were deployed from their merged PRs.
+The Kubernetes changes were applied by Argo CD through
+[PR #803](https://github.com/chik4ge-homelab/homelab-applications/pull/803),
+[PR #804](https://github.com/chik4ge-homelab/homelab-applications/pull/804)
+and [PR #805](https://github.com/chik4ge-homelab/homelab-applications/pull/805).
 
-The public route and DNS are unchanged. Snapshots of the current public
-configuration are in `minecraft-phase0-routing-backup-2026-12-29.json` and
-`minecraft-phase0-dns-backup-2026-12-29.json`. Refresh the snapshots before
-cutover if records have changed.
+The two MOD A records and the Vanilla A record now point to 217.142.251.86.
+The old Vanilla SRV to cube-region.org:25567 was removed. Local DNS,
+the zone apex and web records were left unchanged. Authoritative DNS and
+1.1.1.1 returned the new A records. The router was 2/2 Ready and both
+`minecraft-shared` and `minecraft-vanilla-local` were Synced / Healthy.
+All four hostnames returned the expected Minecraft status through public DNS.
+The public source address was observed at the router and a synthetic source
+was observed on the VM's PROXY connection before cutover.
 
-After the gates pass, change the existing Local TCPRoute to the shared
-Service while the router accepts ordinary TCP and PROXY. Verify Local login
-and resource packs before enabling the route-specific Envoy PROXY v2 policy.
-Verify the source address before requiring PROXY at the router. Coordinate
-router rollouts with active sessions. Then test all four original hostnames
-against the new entry point, including SRV behavior. Change only the two MOD
-DNS records first, then the Vanilla address and old SRV. Observe both paths
-until old sessions and DNS caches expire. Preserve the old nginx.
+The user waived further manual client testing. Post-cutover authenticated joins,
+reconnects, resource packs, inventory and Forge compatibility remain unverified.
+Status responses do not establish successful gameplay.
 
-For rollback, restore affected DNS records from the snapshot. After DNS
-caches expire, remove the route-specific PROXY policy, verify ordinary TCP
-to the router, and restore the Local direct backend. Preserve the old
-entries and sessions throughout.
+## Rollback
+
+The pre-cutover snapshots are in `minecraft-phase0-routing-backup-2026-12-29.json`
+and `minecraft-phase0-dns-backup-2026-12-29.json`. Restore the two MOD A records
+to 217.142.235.97, restore the Vanilla SRV to cube-region.org:25567, and remove
+the new Vanilla A record. Keep the new and old paths available during DNS cache
+expiry. The old nginx and VM must continue sending and receiving PROXY v2.
+
+If Local must also be returned to its direct backend, first roll the router
+back to its transitional dynamic PROXY reception mode, then remove the
+route-specific Envoy PROXY policy and verify ordinary TCP. Restore the Local
+TCPRoute backend from the routing snapshot through GitOps. Router rollouts may
+disconnect existing sessions.
