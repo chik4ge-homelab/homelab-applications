@@ -1106,7 +1106,7 @@
     {
       "type": "timeseries",
       "title": "Time to first token",
-      "description": "Median and p95 time to first token, measured by Strata through the OpenAI-compatible server.",
+      "description": "Median and p95 time from entering the engine queue to the first generated token, including reasoning tokens.",
       "datasource": {
         "type": "prometheus",
         "uid": "PAE45454D0EDB9216"
@@ -1165,7 +1165,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le, pod) (rate(vllm:time_to_first_token_seconds_bucket{job=\"strata-qwen\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.50, sum by (le, pod) (rate(vllm:time_to_first_token_seconds_bucket{job=\"llama-cpp\"}[$__rate_interval])))",
           "legendFormat": "p50 {{pod}}",
           "refId": "A",
           "range": true,
@@ -1177,7 +1177,7 @@
             "uid": "PAE45454D0EDB9216"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le, pod) (rate(vllm:time_to_first_token_seconds_bucket{job=\"strata-qwen\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, pod) (rate(vllm:time_to_first_token_seconds_bucket{job=\"llama-cpp\"}[$__rate_interval])))",
           "legendFormat": "p95 {{pod}}",
           "refId": "B",
           "range": true,
