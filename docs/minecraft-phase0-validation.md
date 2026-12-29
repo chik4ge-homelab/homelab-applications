@@ -30,8 +30,8 @@ and rejected an immediate repeat from the first IP. Miniaturia and Cocricot
 in quick succession returned a challenge and then a login rate-limit
 disconnect, even with distinct synthetic IPs. A retry after four seconds returned a challenge. The VM's Git configuration
 has `haproxy-protocol=false` and `login-ratelimit=3000`. The current MOD
-mapping sends plain TCP to the Tailscale egress, so the VM proxy may see
-the egress address. The live VM configuration and logs remain unverified.
+mapping sends plain TCP to the Tailscale egress, so the VM proxy sees
+the egress address. The live VM configuration was subsequently verified over Tailscale SSH.
 
 An isolated mc-router test confirmed that an unavailable backend, an unknown
 hostname and an IP literal did not reach the healthy backend. This test used
@@ -41,6 +41,14 @@ The old nginx repository also configures port 25565 with plain TCP
 forwarding. This suggests source addresses may already be aggregated on the
 old path. Its live configuration and the VM logs were unavailable, so the
 difference in production behavior remains unverified.
+
+On 2026-12-29, SSH as the VM's `cube` user confirmed the container's
+Velocity configuration file has online-mode enabled, legacy forwarding,
+haproxy-protocol disabled and login-ratelimit set to 3000 ms. A short,
+SYN-only capture on the VM during two private status probes with distinct
+synthetic source IPs observed both connections from the same Tailscale
+egress replica. This confirms source aggregation on the tested path.
+The VM configuration was left unchanged.
 
 The router's default global accept rate was 1 connection/s per Pod.
 Eight concurrent Local status probes took up to 2.31 s. After setting
