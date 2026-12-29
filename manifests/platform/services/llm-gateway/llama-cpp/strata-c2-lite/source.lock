@@ -5,12 +5,12 @@ upstream_base_commit: 4501476ca6b09dbc22c2f36d5d2dba28e2986f50
 # Upstream renamed this source to antchonk at v0.3; the deployed model/API/image names remain compatible.
 # The NCX-only build overlays the native engine and terminal/serve on this runtime.
 # Use the full build when changing the upstream pin, runtime dependencies or other terminal files.
-runtime_base: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
+runtime_base: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:e00503f41047d120982d2d892c88b97809c5bdb4d245684c750e6ed0cf5aad65
 target_platform: linux-x86_64
 cuda_architecture: sm_86
 integration_patch_sha256: 07a34420b4042f0ccf9e34303504cf434990db094fcba636cae6c64d09b426c6
-image_commit: 278c991f69e5f790b21628705e4475b172c47287
-image_digest: sha256:2cec6f57f41c265b3d38839f6a70fa3bbb25084ed3a04fb99bc45a2bfbaf5ac3
+image_commit: 0056f0a14a6981fe9777ce3ee45f833d74142a65
+image_digest: sha256:e00503f41047d120982d2d892c88b97809c5bdb4d245684c750e6ed0cf5aad65
 
 model_repo: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF
 model_revision: 404325edc4cde88e6bc81147ac2d05f96462583d
