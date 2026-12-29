@@ -72,6 +72,38 @@ int main() {
     const SessionFileIdentity id{0x1234, 0x5678};
     std::string error;
     size_t adopted = 0;
+    {   // MTP ring positions are snapshot state, while the window and model geometry remain fixed.
+        std::filesystem::create_directories(root);
+        const auto path = (root / "mtp-geometry.session").string();
+        auto saved = meta_for({1, 2, 3});
+        saved.geometry[6] = 8192;
+        saved.geometry[8] = 1;
+        saved.geometry[10] = 110955;
+        saved.geometry[11] = 119147;
+        size_t bytes = 0;
+        check(session_file_write(path, saved, source_for(64, 0x42), id, bytes, error),
+              "write MTP snapshot with nonzero ring positions");
+        SessionReadLimits limits;
+        auto expected = saved.geometry;
+        expected[10] = expected[11] = 0;
+        limits.geometry = expected;
+        SavedConversation restored;
+        check(!session_file_read(path, id, restored, bytes, error, limits),
+              "default geometry validation rejects different values");
+        limits.geometry_runtime_fields[10] = limits.geometry_runtime_fields[11] = true;
+        check(session_file_read(path, id, restored, bytes, error, limits) &&
+              restored.geometry[10] == 110955 && restored.geometry[11] == 119147,
+              "MTP ring positions survive a checked round trip");
+        expected[6] = 4096;
+        limits.geometry = expected;
+        check(!session_file_read(path, id, restored, bytes, error, limits),
+              "a different MTP window is still rejected");
+        expected[6] = 8192;
+        expected[8] = 0;
+        limits.geometry = expected;
+        check(!session_file_read(path, id, restored, bytes, error, limits),
+              "a different MTP configuration is still rejected");
+    }
     {
         ConversationSpill spill;
         check(spill.open(root, 32u << 20, error, nullptr, &id, &adopted), "open persistent spill tier");

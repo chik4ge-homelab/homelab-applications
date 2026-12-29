@@ -13,6 +13,20 @@ index f4829701a..0259514fc 100644
  };
  
  struct ConversationCheckpoint {
+diff --git a/engine/include/strata/core/conversation_file.hpp b/engine/include/strata/core/conversation_file.hpp
+index fd516faf2..ec3ac2508 100644
+--- a/engine/include/strata/core/conversation_file.hpp
++++ b/engine/include/strata/core/conversation_file.hpp
+@@ -222,6 +222,9 @@ struct SessionReadLimits {
+     uint64_t max_kv_layers = UINT64_MAX;
+     // the runtime's geometry and layer range: a file with others is refused before its state arrays are read
+     std::optional<std::array<int64_t, 18>> geometry;
++    // Runtime state stored alongside geometry may vary per snapshot. All fields are checked by default.
++    // A caller opting out must validate and restore those fields separately.
++    std::array<bool, 18> geometry_runtime_fields{};
+     std::optional<std::pair<int64_t, int64_t>> layer_range;
+     // the most bytes of each running-state array (gdn, ple, tails, dead, block_pos), live and per checkpoint
+     std::array<uint64_t, 5> max_state_bytes{UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
 diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
 index 422cf59c2..1a5fabdee 100644
 --- a/engine/include/strata/core/conversation_spill.hpp
@@ -251,6 +265,25 @@ index 422cf59c2..1a5fabdee 100644
          for (auto& f : found) {
              f.e.serial = prefix | f.e.serial;
              if (peer && index_locked(f.e.serial) != SIZE_MAX) continue;   // (listed by an earlier look)
+diff --git a/engine/src/core/conversation_file.cpp b/engine/src/core/conversation_file.cpp
+index 7b9acbbf7..27810ede5 100644
+--- a/engine/src/core/conversation_file.cpp
++++ b/engine/src/core/conversation_file.cpp
+@@ -775,8 +775,12 @@ bool get_checkpoint(In& in, ConversationCheckpoint& c) {
+ bool get_payload(In& in, SavedConversation& s) {
+     for (auto& g : s.geometry) if (!in.i64(g)) return false;
+     // checked before any state array is read: a file of another geometry allocates nothing
+-    if (in.limits.geometry && *in.limits.geometry != s.geometry)
+-        return in.fail("saved with another model geometry than this runtime's");
++    if (in.limits.geometry) {
++        for (size_t i = 0; i < s.geometry.size(); ++i) {
++            if (!in.limits.geometry_runtime_fields[i] && (*in.limits.geometry)[i] != s.geometry[i])
++                return in.fail("saved with another model geometry than this runtime's");
++        }
++    }
+     uint64_t cvec = 0;
+     if (!in.i64(s.layer_lo) || !in.i64(s.layer_hi) || !in.u64(cvec)) return false;
+     if (in.limits.layer_range &&
 diff --git a/engine/src/nemochonk/CMakeLists.txt b/engine/src/nemochonk/CMakeLists.txt
 index 579245a87..3e3cc8908 100644
 --- a/engine/src/nemochonk/CMakeLists.txt
@@ -417,10 +450,10 @@ index 9a5012d5e..6d95f4a38 100644
      if (cmd == "image") {
          // image --vision VPACK [--vision-mode auto|gpu|cpu] --image PATH --ids-file F (prompt ids with the [IMG]=10 placeholders) --gen N
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
-index 2abdac2eb..70108fb4c 100644
+index 2abdac2eb..b4dccb53b 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
-@@ -282,6 +282,168 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
+@@ -282,6 +282,180 @@ static size_t ncx_park_restore(Engine& e, const NcxParkedConv& p, const NcxCkpt&
      return h2d_bytes;
  }
  
@@ -526,7 +559,7 @@ index 2abdac2eb..70108fb4c 100644
 +    });
 +}
 +
-+static bool ncx_park_restore_saved(Engine& e, const strata::core::SavedConversation& p, const NcxCkpt& ck,
++static bool ncx_park_restore_saved(Engine& e, const strata::core::SavedConversation& p, NcxCkpt& ck,
 +                                   size_t& h2d_bytes) {
 +    const int pc = (int)ck.toks.size();
 +    size_t n_dsa = 0;
@@ -545,6 +578,18 @@ index 2abdac2eb..70108fb4c 100644
 +        const auto& kv = p.kv[check_i++];
 +        if (kv.k.size() != saved_len * kv_rb || kv.v.size() != saved_len * kv_rb ||
 +            kv.pooled.size() != saved_len * (size_t)IDX_HD * 2) return false;
++    }
++    if (e.mtp.loaded && ck.mtp_ok) {
++        const int64_t lo = p.geometry[10], hi = p.geometry[11];
++        const int64_t window = e.mtp.W_mtp, target = (int64_t)pc - 1;
++        if (window <= 0 || lo < 0 || hi < lo || hi > (int64_t)e.max_ctx + window) return false;
++        // The disk ring belongs to the live snapshot. An older matching checkpoint can
++        // predate its retained window. Restore the target KV, but do not draft from
++        // missing MTP cells in that case.
++        if (lo > std::max<int64_t>(0, target - window) || hi < target) {
++            ck.mtp_ok = false;
++            ck.hprev.clear();
++        }
 +    }
 +    if (e.mtp.loaded && ck.mtp_ok) {
 +        const auto& kv = p.kv[check_i];
@@ -589,7 +634,7 @@ index 2abdac2eb..70108fb4c 100644
  // host sampler over the top candidates of one logits row (temperature, top_k, top_p, min_p)
  static int ncx_sample(const std::vector<float>& lg, float temp, float top_p, float min_p, int top_k, std::mt19937_64& rng) {
      const int NC = 512;
-@@ -502,7 +664,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
+@@ -502,7 +676,10 @@ static void ncx_mtp_rows(Engine& e, const int* ids, int o, int T, int n, bool& h
  }
  
  static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, NcxVision* vis,
@@ -601,7 +646,7 @@ index 2abdac2eb..70108fb4c 100644
      struct Q {
          std::mutex mu;
          std::condition_variable cv;
-@@ -537,12 +702,91 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -537,12 +714,97 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          std::fprintf(stderr, "[ncx] serve: host-RAM conversation cache ON (%d MiB, %d slots, min %d tokens)\n",
                       conv_cache_mib, conv_cache_slots, conv_min_tokens);
      }
@@ -654,6 +699,12 @@ index 2abdac2eb..70108fb4c 100644
 +                disk_read_limits.max_checkpoints = (uint64_t)std::max(1, max_ckpts) + 1;
 +                disk_read_limits.max_kv_layers = disk_dsa_layers + (e.mtp.loaded ? 1 : 0);
 +                disk_read_limits.geometry = disk_geometry;
++                // These two fields hold the saved MTP ring positions, not model geometry.
++                // They are checked against the restored prefix before any device copies.
++                if (e.mtp.loaded) {
++                    disk_read_limits.geometry_runtime_fields[10] = true;
++                    disk_read_limits.geometry_runtime_fields[11] = true;
++                }
 +                disk_read_limits.layer_range = std::pair<int64_t, int64_t>{0, (int64_t)e.L.size()};
 +                disk_read_limits.max_state_bytes = {ncx_ckpt_layer_bytes() * 32ull, (uint64_t)H * 2ull,
 +                                                    0, 1, 0};
@@ -695,7 +746,7 @@ index 2abdac2eb..70108fb4c 100644
      std::printf("READY %d stop\n", e.max_ctx);
      std::fflush(stdout);
  
-@@ -655,6 +899,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -655,6 +917,90 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          cks.push_back(std::move(c));
      };
  
@@ -786,7 +837,7 @@ index 2abdac2eb..70108fb4c 100644
      uint64_t gen_seq = 0;
      for (;;) {
          std::string line;
-@@ -735,6 +1063,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -735,6 +1081,9 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
                  if (!ncx_hash_file(image_paths[k], req_img_h[k], req_img_b[k])) {
                      req_img_h[k] = 0;
                      req_img_b[k] = 0;
@@ -796,7 +847,7 @@ index 2abdac2eb..70108fb4c 100644
                  }
              }
          }
-@@ -762,7 +1093,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -762,7 +1111,51 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              }
          }
          const bool use_parked = best_parked && best_parked_ckpt && (!best || best_parked_ckpt->toks.size() > best->toks.size());
@@ -849,7 +900,7 @@ index 2abdac2eb..70108fb4c 100644
          const size_t chosen_pc = chosen ? chosen->toks.size() : 0;
          std::vector<NcxImgSig> new_live_imgs;
          bool has_new_img_tokens = false;
-@@ -796,7 +1171,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -796,7 +1189,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
                  const int nt = gh * gw;
                  total_new += (size_t)nt;
                  all.insert(all.end(), emb.begin(), emb.end());
@@ -858,7 +909,7 @@ index 2abdac2eb..70108fb4c 100644
              }
              if (bad) { std::fflush(stdout); continue; }
              size_t n10_tail = 0;
-@@ -815,7 +1190,31 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -815,7 +1208,31 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
          const double t0 = now_s();
          bool mtp_live = e.mtp.loaded && g_serve_spec && !has_new_img_tokens;  // the MTP cells are kept in step through this request
          bool have_prev = false;
@@ -891,7 +942,7 @@ index 2abdac2eb..70108fb4c 100644
              best_parked->used = ++park_clock;
              park_live(best_parked);
              if (!best_parked_ckpt->mtp_ok) mtp_live = false;
-@@ -989,6 +1388,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -989,6 +1406,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              add_ckpt();  // the same prompt sent again goes on from here (already taken when the read was planned: then only its age changes)
              std::printf("DONE 0 %d %.2f 0.00 stopped 0 0 %d 0 0\n", n, pp_ms, reused);
              std::fflush(stdout);
@@ -899,7 +950,7 @@ index 2abdac2eb..70108fb4c 100644
              continue;
          }
          add_ckpt();  // end of prompt
-@@ -997,6 +1397,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -997,6 +1415,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::printf("DONE 0 %d %.2f 0.00 length 0 0 %d %llu %llu\n", n, pp_ms, reused, (unsigned long long)(e.tier.hits - h0),
                          (unsigned long long)(e.tier.hits - h0 + e.tier.misses - m0));
              std::fflush(stdout);
@@ -907,7 +958,7 @@ index 2abdac2eb..70108fb4c 100644
              continue;
          }
          // ---- decode ----
-@@ -1127,6 +1528,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
+@@ -1127,6 +1546,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts,
              std::fprintf(stderr, "[ncx] spec: pred %llu/%llu accepted, lookup %llu/%llu accepted, %d tokens in %.0f ms\n", pred_accepted, pred_drafted, look_accepted, look_drafted,
                           gen_cnt, tg_ms);
          std::fflush(stdout);
