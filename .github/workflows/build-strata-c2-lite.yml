@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Makdok/antchonk
-          ref: 4501476ca6b09dbc22c2f36d5d2bba28e2986f50
+          ref: refs/tags/v0.3
           path: .strata-c2-lite-src
           persist-credentials: false
 
