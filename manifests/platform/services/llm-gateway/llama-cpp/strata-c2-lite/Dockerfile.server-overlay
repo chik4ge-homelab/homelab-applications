@@ -1,0 +1,6 @@
+# Overlay only the Python serving layer on the tested Antchonk v0.3 runtime.
+# The native sm_86 NCX engine stays byte-for-byte from the pinned runtime image.
+ARG RUNTIME_IMAGE=ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:e00503f41047d120982d2d892c88b97809c5bdb4d245684c750e6ed0cf5aad65
+FROM ${RUNTIME_IMAGE}
+COPY terminal/serve/ /opt/strata/terminal/serve/
+RUN /opt/strata/terminal/python/bin/python3 -X utf8 -I -B /opt/strata/terminal/serve/server.py --help >/dev/null

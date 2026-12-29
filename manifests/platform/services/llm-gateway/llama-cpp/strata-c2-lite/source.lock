@@ -4,11 +4,12 @@ source_tag: v0.3
 upstream_base_commit: 4501476ca6b09dbc22c2f36d5d2dba28e2986f50
 # Upstream renamed this source to antchonk at v0.3; the deployed model/API/image names remain compatible.
 # The NCX-only build overlays the native engine and terminal/serve on this runtime.
-# Use the full build when changing the upstream pin, runtime dependencies or other terminal files.
+# The Python overlay reuses the same native engine when only terminal/serve changes.
+# Use the full build when changing the upstream pin or runtime dependencies.
 runtime_base: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:e00503f41047d120982d2d892c88b97809c5bdb4d245684c750e6ed0cf5aad65
 target_platform: linux-x86_64
 cuda_architecture: sm_86
-integration_patch_sha256: 07a34420b4042f0ccf9e34303504cf434990db094fcba636cae6c64d09b426c6
+integration_patch_sha256: 5ad079db5e4f8d06360f0b37365032d2c1fdc61998461db295de3a02ef15939f
 image_commit: 0056f0a14a6981fe9777ce3ee45f833d74142a65
 image_digest: sha256:e00503f41047d120982d2d892c88b97809c5bdb4d245684c750e6ed0cf5aad65
 

@@ -1128,10 +1128,62 @@ index 3085373..f4c8948 100644
      return "\n".join(out) + "\n"
  
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 79526eb..1187bb9 100644
+index 79526eb..bcbfb91 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -6961,9 +6961,14 @@ class Service:
+@@ -799,6 +799,11 @@ class ConvCacheLog:
+     NCX_ON = re.compile(r"\[ncx\] serve: host-RAM conversation cache ON \((\d+) MiB, (\d+) slots")
+     NCX_PARK = re.compile(r"\[ncx\] conv-cache: parked (\d+) tokens .*?slots=(\d+)/(\d+)\s+used=([\d.]+)/(\d+)\s+MiB(?:\s+evictions=(\d+))?")
+     NCX_RESTORE = re.compile(r"\[ncx\] conv-cache: restored (\d+) tokens")
++    # Antchonk v0.3's persistent NCX tier uses a separate `disk-conv` log vocabulary.
++    NCX_DISK_ON = re.compile(r"\[ncx\] disk-conv: persistent cache ready; adopted=(\d+) files=(\d+) used=([\d.]+)/([\d.]+) MiB")
++    NCX_DISK_OFF = re.compile(r"\[ncx\] disk-conv: disabled \(safe fallback to prompt prefill\): (.*)")
++    NCX_DISK_SAVE = re.compile(r"\[ncx\] disk-conv: saved (\d+) tokens \([^)]*\) in [\d.]+ ms; files=(\d+) used=([\d.]+)/([\d.]+) MiB")
++    NCX_DISK_READ = re.compile(r"\[ncx\] disk-conv: read (\d+) tokens \(([\d.]+) MiB file\) and restored [\d.]+ MiB H2D in [\d.]+ ms")
+ 
+     def __init__(self):
+         self.key, self.pos = None, 0
+@@ -809,7 +814,7 @@ class ConvCacheLog:
+         self.after_write = False                        # the line before was a conversation file write: the RAM-park line that follows is the same park
+         self.state = {"parked": 0, "bytes": 0, "evictions": 0, "parks": 0, "restores": 0, "last_event": None,
+                       "last_tokens": None, "last_at": None, "refused": {}, "refused_total": 0, "last_refused": None,
+-                      "disk_on": False, "disk_files": 0, "disk_mib": 0.0, "disk_cap_mib": 0.0, "disk_writes": 0, "disk_reads": 0}
++                      "disk_on": False, "disk_adopted": 0, "disk_files": 0, "disk_mib": 0.0, "disk_cap_mib": 0.0, "disk_writes": 0, "disk_reads": 0}
+         self._log_budget_mib = None
+         self._log_slots = None
+ 
+@@ -875,6 +880,30 @@ class ConvCacheLog:
+     def _ncx_line(self, line: str, now: float) -> None:
+         """One line of strata-nemochonk's serve loop (#10571): host-RAM conversation cache."""
+         st = self.state
++        m = self.NCX_DISK_ON.search(line)
++        if m:
++            st["disk_on"], st["disk_adopted"], st["disk_files"] = True, int(m.group(1)), int(m.group(2))
++            st["disk_mib"], st["disk_cap_mib"] = float(m.group(3)), float(m.group(4))
++            return
++        m = self.NCX_DISK_OFF.search(line)
++        if m:
++            st["disk_on"], st["disk_files"], st["disk_mib"], st["disk_cap_mib"] = False, 0, 0.0, 0.0
++            st["last_refused"] = m.group(1)
++            return
++        m = self.NCX_DISK_SAVE.search(line)
++        if m:
++            st["disk_on"], st["disk_files"] = True, int(m.group(2))
++            st["disk_mib"], st["disk_cap_mib"] = float(m.group(3)), float(m.group(4))
++            st["disk_writes"] += 1
++            st["last_event"], st["last_tokens"], st["last_at"] = "saved to disk", int(m.group(1)), now
++            return
++        m = self.NCX_DISK_READ.search(line)
++        if m:
++            st["disk_on"] = True
++            st["disk_reads"] += 1
++            st["restores"] += 1
++            st["last_event"], st["last_tokens"], st["last_at"] = "restored from disk", int(m.group(1)), now
++            return
+         m = self.NCX_ON.search(line)
+         if m:
+             self._log_budget_mib, self._log_slots = int(m.group(1)), int(m.group(2))
+@@ -6961,9 +6990,14 @@ class Service:
              ("strata:conversation_cache_evictions_total", "counter", "Parked conversations evicted", cc["evictions"]),
          ]
          refused = "strata:conversation_cache_refused_total"
@@ -1147,7 +1199,7 @@ index 79526eb..1187bb9 100644
  
      def v1_status(self) -> dict:
          """GET /v1/status: what this server is and does, for a client that would rather ask than guess (a front-end
-@@ -8161,6 +8166,7 @@ class Service:
+@@ -8161,6 +8195,7 @@ class Service:
                                  n += 1
                                  if first_engine_token_s is None:
                                      first_engine_token_s = round(time.perf_counter() - waiting, 3)
@@ -1155,7 +1207,7 @@ index 79526eb..1187bb9 100644
                                      with self.status_lock:
                                          row = self.terminal_requests.get(request_id)
                                          if row is not None:
-@@ -8671,9 +8677,9 @@ class Service:
+@@ -8671,9 +8706,9 @@ class Service:
                                  t["decode_ms"] += last.get("decode_ms") or 0.0
                                  t["drafts_offered"] += last.get("drafts_offered") or 0
                                  t["drafts_accepted"] += last.get("drafts_accepted") or 0
