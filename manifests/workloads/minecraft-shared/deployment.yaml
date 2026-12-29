@@ -33,6 +33,9 @@ spec:
         - name: mc-router
           image: itzg/mc-router:1.58.10@sha256:a337437f92718ec91e2707ca91182135500b17de0b125751e647957df57845ca
           env:
+            # Per-Pod accept rate. The default of 1/s queues concurrent status pings.
+            - name: CONNECTION_RATE_LIMIT
+              value: "10"
             - name: ROUTES_CONFIG
               value: /etc/mc-router/routes.json
             - name: DYNAMIC_PROXY_PROTOCOL
