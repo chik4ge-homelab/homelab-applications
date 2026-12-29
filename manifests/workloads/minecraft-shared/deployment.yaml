@@ -38,7 +38,7 @@ spec:
               value: "10"
             - name: ROUTES_CONFIG
               value: /etc/mc-router/routes.json
-            - name: DYNAMIC_PROXY_PROTOCOL
+            - name: RECEIVE_PROXY_PROTOCOL
               value: "true"
             - name: TRUSTED_PROXIES
               value: "10.244.0.0/16"
