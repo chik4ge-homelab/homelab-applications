@@ -70,6 +70,15 @@ jobs:
             -pthread -o /tmp/ncx-conversation-spill-test
           /tmp/ncx-conversation-spill-test
 
+      - name: Test Prometheus metrics
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/strata-test-venv
+          /tmp/strata-test-venv/bin/pip install -r .strata-c2-lite-src/terminal/requirements.txt
+          cd .strata-c2-lite-src/terminal
+          /tmp/strata-test-venv/bin/python -m unittest serve.test_prometheus
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:

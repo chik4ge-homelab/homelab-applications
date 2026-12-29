@@ -966,6 +966,156 @@ index 2abdac2eb..b4dccb53b 100644
      }
      rd.detach();
      return 0;
+diff --git a/terminal/serve/prometheus.py b/terminal/serve/prometheus.py
+index 3085373d6..f4c8948f3 100644
+--- a/terminal/serve/prometheus.py
++++ b/terminal/serve/prometheus.py
+@@ -50,12 +50,29 @@ class Latencies:
+                 self.itl.observe(decode_s / (output_tokens - 1), output_tokens - 1)
+             self.e2e.observe(total_s)
+ 
++    def observe_first_token(self, ttft_s):
++        with self.lock:
++            self.ttft.observe(ttft_s)
++
+     def snapshot(self):
+         with self.lock:
+             return {k: (list(h.counts), h.sum, h.n) for k, h in
+                     (("ttft", self.ttft), ("itl", self.itl), ("e2e", self.e2e))}
+ 
+ 
++def histogram_lines(name, help_, snapshot, lab=""):
++    counts, total, n = snapshot
++    prefix = lab + "," if lab else ""
++    labels = "{" + lab + "}" if lab else ""
++    lines = [f"# HELP {name} {help_}", f"# TYPE {name} histogram"]
++    for b, c in zip(BUCKETS, counts):
++        lines.append(f'{name}_bucket{{{prefix}le="{b}"}} {c}')
++    lines.append(f'{name}_bucket{{{prefix}le="+Inf"}} {n}')
++    lines.append(f"{name}_sum{labels} {round(total, 6)}")
++    lines.append(f"{name}_count{labels} {n}")
++    return lines
++
++
+ def _num(v, default=0):
+     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+ 
+@@ -96,12 +113,7 @@ def render(m: dict, lat: dict) -> str:
+     for name, key, help_ in (("vllm:time_to_first_token_seconds", "ttft", "Time to the first token."),
+                              ("vllm:inter_token_latency_seconds", "itl", "Time between two tokens."),
+                              ("vllm:e2e_request_latency_seconds", "e2e", "A request from start to end.")):
+-        counts, total, n = lat[key]
+-        out.append(f"# HELP {name} {help_}\n# TYPE {name} histogram")
+-        for b, c in zip(BUCKETS, counts):
+-            out.append(f'{name}_bucket{{{lab},le="{b}"}} {c}')
+-        out.append(f'{name}_bucket{{{lab},le="+Inf"}} {n}')
+-        out.append(f"{name}_sum{{{lab}}} {round(total, 6)}\n{name}_count{{{lab}}} {n}")
++        out.extend(histogram_lines(name, help_, lat[key], lab))
+     strata(m, out, lab)
+     return "\n".join(out) + "\n"
+ 
+diff --git a/terminal/serve/server.py b/terminal/serve/server.py
+index 54ac98a23..3c2185689 100644
+--- a/terminal/serve/server.py
++++ b/terminal/serve/server.py
+@@ -6943,9 +6943,14 @@ class Service:
+             ("strata:conversation_cache_evictions_total", "counter", "Parked conversations evicted", cc["evictions"]),
+         ]
+         refused = "strata:conversation_cache_refused_total"
++        from serve.prometheus import histogram_lines
++        ttft = histogram_lines("vllm:time_to_first_token_seconds",
++                               "Time from entering the engine queue to the first generated token.",
++                               self.latencies.snapshot()["ttft"])
+         return ("".join(f"# HELP {name} {help_}\n# TYPE {name} {kind}\n{name} {value}\n" for name, kind, help_, value in rows) +
+                 f"# HELP {refused} Conversations the cache did not park, by reason\n# TYPE {refused} counter\n" +
+-                "".join(f'{refused}{{reason="{r}"}} {n}\n' for r, n in sorted(cc["refused"].items())))
++                "".join(f'{refused}{{reason="{r}"}} {n}\n' for r, n in sorted(cc["refused"].items())) +
++                "\n".join(ttft) + "\n")
+ 
+     def v1_status(self) -> dict:
+         """GET /v1/status: what this server is and does, for a client that would rather ask than guess (a front-end
+@@ -8123,6 +8128,7 @@ class Service:
+                                 n += 1
+                                 if first_engine_token_s is None:
+                                     first_engine_token_s = round(time.perf_counter() - waiting, 3)
++                                    self.latencies.observe_first_token(first_engine_token_s)
+                                     with self.status_lock:
+                                         row = self.terminal_requests.get(request_id)
+                                         if row is not None:
+@@ -8629,9 +8635,9 @@ class Service:
+                                 t["decode_ms"] += last.get("decode_ms") or 0.0
+                                 t["drafts_offered"] += last.get("drafts_offered") or 0
+                                 t["drafts_accepted"] += last.get("drafts_accepted") or 0
+-                                ft0 = st.get("first_token")             # this request's own (#465: one per request)
+-                                self.latencies.observe(ft0 - started if ft0 else None, n,
+-                                                       (last.get("decode_ms") or 0.0) / 1000, time.time() - started)
++                                # TTFT was observed on the first engine token, including queue time.
++                                self.latencies.observe(None, n, (last.get("decode_ms") or 0.0) / 1000,
++                                                       time.time() - started)
+                                 fresh = getattr(self.engine, "last", None)
+                                 if fresh is not None and fresh is not before:      # the engine's clock for THIS request
+                                     timings = request_timings(seen, n, last)
+diff --git a/terminal/serve/test_prometheus.py b/terminal/serve/test_prometheus.py
+index 40922a2f3..6eb7bcf49 100644
+--- a/terminal/serve/test_prometheus.py
++++ b/terminal/serve/test_prometheus.py
+@@ -140,6 +140,10 @@ class Endpoint(unittest.TestCase):
+         self.assertGreaterEqual(got["vllm:request_success_total"], 1)
+         self.assertGreaterEqual(got["vllm:generation_tokens_total"], usage["completion_tokens"])
+         self.assertGreaterEqual(got["vllm:e2e_request_latency_seconds_count"], 1)
++        _, scrape = self.get("/metrics/prometheus", "text/plain")
++        self.assertRegex(scrape, r"vllm:time_to_first_token_seconds_count [1-9][0-9]*")
++        self.assertIn('vllm:time_to_first_token_seconds_bucket{le="+Inf"}', scrape)
++        self.assertGreaterEqual(got["vllm:time_to_first_token_seconds_count"], 1)
+         ctype, text = self.get("/metrics", "application/json")
+         self.assertTrue(ctype.startswith("application/json"))
+         self.assertGreaterEqual(json.loads(text)["totals"]["requests"], 1)
+@@ -147,6 +151,37 @@ class Endpoint(unittest.TestCase):
+         self.assertTrue(ctype.startswith("text/plain"))
+ 
+ 
++class QueueLatency(unittest.TestCase):
++    def test_ttft_includes_engine_queue(self):
++        tok = ByteTokenizer()
++        svc = Service(MockEngine(tok, "</think>\n\n" + "x" * 40, max_context=4096, delay_s=0.02), tok,
++                      ChatTemplate(ROOT / "serve/chat_template.jinja"))
++        httpd = serve(svc, port=0)
++        base = f"http://127.0.0.1:{httpd.server_address[1]}"
++        body = json.dumps({"model": "m", "messages": [{"role": "user", "content": "hi"}],
++                           "max_tokens": 64}).encode()
++        def ask():
++            req = urllib.request.Request(base + "/v1/chat/completions", data=body,
++                                         headers={"Content-Type": "application/json"})
++            with urllib.request.urlopen(req, timeout=30) as r:
++                r.read()
++        first, second = threading.Thread(target=ask), threading.Thread(target=ask)
++        try:
++            first.start()
++            deadline = time.monotonic() + 10
++            while svc.latencies.snapshot()["ttft"][2] == 0 and time.monotonic() < deadline:
++                time.sleep(0.01)
++            second.start()
++            first.join(timeout=30)
++            second.join(timeout=30)
++            counts, total, n = svc.latencies.snapshot()["ttft"]
++            self.assertEqual(n, 2)
++            self.assertGreater(total, 0.5)  # the second request waited for the first to finish
++        finally:
++            httpd.shutdown()
++            httpd.server_close()
++
++
+ class BatchEngine(MockEngine):
+     """--batch as the server sees it: several requests generate at once, none waits for the control lines."""
+     batch, waiting = 4, 0
+@@ -182,6 +217,7 @@ class Batched(unittest.TestCase):
+             httpd.shutdown()
+             httpd.server_close()
+         self.assertEqual(during["vllm:num_requests_running"], 3)
++        self.assertEqual(during["vllm:time_to_first_token_seconds_count"], 3)
+         self.assertEqual(after["vllm:num_requests_running"], 0)
+         self.assertEqual(after["vllm:request_success_total"], 3)      # each one, not only the last to finish
+         self.assertEqual(after["vllm:e2e_request_latency_seconds_count"], 3)
 diff --git a/tools/docker/Dockerfile.src b/tools/docker/Dockerfile.src
 index 1e4df57b8..fe242c409 100644
 --- a/tools/docker/Dockerfile.src
