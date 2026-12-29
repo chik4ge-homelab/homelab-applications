@@ -10,3 +10,4 @@ resources:
   - sftp.yaml
   - whitelist.yaml
   - tcproute.yaml
+  - router-proxy-policy.yaml

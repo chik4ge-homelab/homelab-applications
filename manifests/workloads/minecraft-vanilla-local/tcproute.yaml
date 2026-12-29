@@ -10,5 +10,6 @@ spec:
       sectionName: minecraft
   rules:
     - backendRefs:
-        - name: minecraft-vanilla-local
+        - name: minecraft-router
+          namespace: minecraft-shared
           port: 25565
