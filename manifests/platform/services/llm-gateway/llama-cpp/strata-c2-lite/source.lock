@@ -1,6 +1,9 @@
 source_repo: https://github.com/Makdok/strata-c2-lite
 source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
 upstream_base_commit: b931c30634583e5db46bb8ef95433b13d588c249
+# The NCX-only build overlays the native engine and terminal/serve on this runtime.
+# Use the full build when changing the upstream pin, runtime dependencies or other terminal files.
+runtime_base: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
 target_platform: linux-x86_64
 cuda_architecture: sm_86
 integration_patch_sha256: a1e81e4286f04064673b0fd7cc5922c015b9039c41b5fd928a4a2708de6bd336

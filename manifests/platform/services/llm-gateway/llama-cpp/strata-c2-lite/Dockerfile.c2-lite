@@ -1,0 +1,34 @@
+# Rebuild only the native engine used by this deployment. The pinned runtime
+# supplies the terminal environment, CUDA libraries and other Strata engines.
+ARG RUNTIME_IMAGE=ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
+FROM nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d AS ncx-build
+ENV DEBIAN_FRONTEND=noninteractive PATH=/venv/bin:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates git libgomp1 libatomic1 python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+COPY terminal/requirements-build.txt /tmp/requirements-build.txt
+RUN python3 -m venv /venv && pip install --no-cache-dir -r /tmp/requirements-build.txt
+WORKDIR /src
+# Terminal-only edits leave the expensive CUDA compilation layer cached.
+COPY engine/ /src/engine/
+RUN cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+      -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+      -DSTRATA_EXPERIMENTAL_SM60=OFF -DSTRATA_BUILD_HY4=OFF \
+      -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_LING32=OFF \
+      -DLING32_CUDA=OFF -DLING32_CUDA_ARCH=86 \
+      -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON \
+      -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
+      -DSTRATA_BUILD_NEMOCHONK=ON -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+      '-DCMAKE_INSTALL_RPATH=$ORIGIN' '-DCMAKE_CUDA_ARCHITECTURES=86-real;86-virtual' \
+    && cmake --build build --target ncx -j 2 \
+    && test -x build/nemochonk/ncx
+
+FROM ${RUNTIME_IMAGE} AS runtime
+COPY --from=ncx-build /src/build/nemochonk/ncx /opt/strata/nemochonk/strata-nemochonk
+COPY terminal/serve/ /opt/strata/terminal/serve/
+RUN set -eu; \
+    export LD_LIBRARY_PATH=/opt/strata/nemochonk; \
+    missing=$(ldd /opt/strata/nemochonk/strata-nemochonk | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libnvcuvid' || true); \
+    [ -z "$missing" ] || { echo "$missing"; exit 1; }; \
+    /opt/strata/nemochonk/strata-nemochonk --version; \
+    /opt/strata/terminal/python/bin/python3 -X utf8 -I -B /opt/strata/terminal/serve/server.py --help >/dev/null

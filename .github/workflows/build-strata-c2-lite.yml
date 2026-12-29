@@ -2,11 +2,18 @@ name: Build Strata C2-Lite Linux SM86 candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Rebuild the complete image when changing the runtime base or dependencies
+        type: choice
+        options: [ncx, full]
+        default: ncx
   push:
     branches:
       - c2-lite-sm86-build
     paths:
       - .github/workflows/build-strata-c2-lite.yml
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/conversation-spill-test.cpp
@@ -35,6 +42,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C .strata-c2-lite-src rev-parse HEAD)" = 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5
+          base=$(sed -n 's/^runtime_base: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
+          grep -Fq "ARG RUNTIME_IMAGE=$base" manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
           grep -Fx 'source_commit: 77e9195b9e97b997fec0693a8ef51cb1fdebe6f5' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
 
       - name: Apply pinned Linux C2-Lite build integration
@@ -89,7 +98,20 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build and publish CUDA SM86 image
+      - name: Build and publish C2-Lite NCX image
+        if: ${{ inputs.build_mode != 'full' }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .strata-c2-lite-src
+          file: manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
+          push: true
+          tags: ghcr.io/chik4ge-homelab/strata-c2-lite:${{ github.sha }}
+          cache-from: type=gha,scope=strata-c2-lite-ncx
+          cache-to: type=gha,mode=max,scope=strata-c2-lite-ncx
+          provenance: true
+
+      - name: Build and publish complete CUDA SM86 image
+        if: ${{ inputs.build_mode == 'full' }}
         uses: docker/build-push-action@v7
         with:
           context: .strata-c2-lite-src
