@@ -75,8 +75,14 @@ Eight concurrent Local status probes took up to 2.31 s. After setting
 `CONNECTION_RATE_LIMIT=10`, the same probes completed in 0.02–0.03 s.
 This setting does not remove the VM's per-address login throttle.
 
-Before public cutover, resolve the rate-limit and source-address behavior
-without weakening authentication or breaking the old ingress. Verify real
+On 2026-12-29, status probes from two distinct public IPv4 origins
+(local and OCI) reached the VM through the same source address on the old
+ingress. The live nginx 25565 listener used plain TCP proxying without
+`proxy_bind` or PROXY protocol. The new path also aggregates addresses at
+Tailscale egress. The operator accepted this existing behavior for Phase 0.
+The VM's 3000 ms login throttle remains in effect per observed source IP.
+
+Before public cutover, preserve authentication and the old ingress. Verify real
 authenticated client joins and reconnects for all four hosts, UUIDs,
 permissions, inventory, resource packs and Forge compatibility. Test
 multiple players and an unavailable backend. Synthetic challenges do not
