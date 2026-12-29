@@ -28,10 +28,15 @@ replaced and both replicas recovered.
 CUBE Vanilla returned encryption challenges for two distinct synthetic IPs
 and rejected an immediate repeat from the first IP. Miniaturia and Cocricot
 in quick succession returned a challenge and then a login rate-limit
-disconnect, even with distinct synthetic IPs. The VM's Git configuration
+disconnect, even with distinct synthetic IPs. A retry after four seconds returned a challenge. The VM's Git configuration
 has `haproxy-protocol=false` and `login-ratelimit=3000`. The current MOD
 mapping sends plain TCP to the Tailscale egress, so the VM proxy may see
 the egress address. The live VM configuration and logs remain unverified.
+
+The router's default global accept rate was 1 connection/s per Pod.
+Eight concurrent Local status probes took up to 2.31 s. After setting
+`CONNECTION_RATE_LIMIT=10`, the same probes completed in 0.02–0.03 s.
+This setting does not remove the VM's per-address login throttle.
 
 Before public cutover, resolve the rate-limit and source-address behavior
 without weakening authentication or breaking the old ingress. Verify real
