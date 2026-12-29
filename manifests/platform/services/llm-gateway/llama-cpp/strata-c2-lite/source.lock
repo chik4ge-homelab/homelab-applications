@@ -7,8 +7,8 @@ runtime_base: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:3997810a39f5d2d935ef
 target_platform: linux-x86_64
 cuda_architecture: sm_86
 integration_patch_sha256: a1e81e4286f04064673b0fd7cc5922c015b9039c41b5fd928a4a2708de6bd336
-image_commit: 48ce7faa1d42d6f80cf5bd5b8adbc090f5fe30e9
-image_digest: sha256:3997810a39f5d2d935ef319cdec5b67291828d3c6c665e5ad7b8e6e0dcfce712
+image_commit: 1f0624271b6b0cf4fd7ab5af426536c712fa3213
+image_digest: sha256:c784b13242621edae04d5993e43b85c0e3e9778ddb6333a9d47644815b679672
 
 model_repo: https://huggingface.co/nivhypyr/Contour-C2-Lite-NemoChonk-Nano-95B-A7B-GGUF
 model_revision: 404325edc4cde88e6bc81147ac2d05f96462583d
