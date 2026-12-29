@@ -1,0 +1,62 @@
+# Minecraft Phase 0 validation
+
+## Private gateway
+
+The `minecraft-shared-test` Gateway is ClusterIP-only. Its data plane denies
+cluster ingress. Use a loopback port-forward for synthetic PROXY v2 tests.
+
+```sh
+service=$(kubectl get svc -n envoy-gateway \
+  -l gateway.envoyproxy.io/owning-gateway-name=minecraft-shared-test,gateway.envoyproxy.io/owning-gateway-namespace=minecraft-shared \
+  -o jsonpath='{.items[0].metadata.name}')
+kubectl port-forward -n envoy-gateway "svc/$service" 32565:25565 --address 127.0.0.1
+```
+
+In another terminal run `python3 scripts/minecraft-phase0-probe.py` for
+status responses. An encryption challenge is only the beginning of login.
+The optional `--login-challenge` sends an unauthenticated login start and may
+trigger rate limits. Select a single host with `--host` and set a synthetic
+source with `--source-ip` when testing address handling. The probe never
+completes authentication or supplies account credentials.
+
+## Evidence and open gates
+
+On 2026-12-29, all four status responses succeeded through the private
+Gateway. Unknown names and IP literals were rejected. A router Pod was
+replaced and both replicas recovered.
+
+CUBE Vanilla returned encryption challenges for two distinct synthetic IPs
+and rejected an immediate repeat from the first IP. Miniaturia and Cocricot
+in quick succession returned a challenge and then a login rate-limit
+disconnect, even with distinct synthetic IPs. The VM's Git configuration
+has `haproxy-protocol=false` and `login-ratelimit=3000`. The current MOD
+mapping sends plain TCP to the Tailscale egress, so the VM proxy may see
+the egress address. The live VM configuration and logs remain unverified.
+
+Before public cutover, resolve the rate-limit and source-address behavior
+without weakening authentication or breaking the old ingress. Verify real
+authenticated client joins and reconnects for all four hosts, UUIDs,
+permissions, inventory, resource packs and Forge compatibility. Test
+multiple players and an unavailable backend. Synthetic challenges do not
+prove successful login.
+
+## Cutover and rollback
+
+The public route and DNS are unchanged. Snapshots of the current public
+configuration are in `minecraft-phase0-routing-backup-2026-12-29.json` and
+`minecraft-phase0-dns-backup-2026-12-29.json`. Refresh the snapshots before
+cutover if records have changed.
+
+After the gates pass, change the existing Local TCPRoute to the shared
+Service while the router accepts ordinary TCP and PROXY. Verify Local login
+and resource packs before enabling the route-specific Envoy PROXY v2 policy.
+Verify the source address before requiring PROXY at the router. Coordinate
+router rollouts with active sessions. Then test all four original hostnames
+against the new entry point, including SRV behavior. Change only the two MOD
+DNS records first, then the Vanilla address and old SRV. Observe both paths
+until old sessions and DNS caches expire. Preserve the old nginx.
+
+For rollback, restore affected DNS records from the snapshot. After DNS
+caches expire, remove the route-specific PROXY policy, verify ordinary TCP
+to the router, and restore the Local direct backend. Preserve the old
+entries and sessions throughout.
