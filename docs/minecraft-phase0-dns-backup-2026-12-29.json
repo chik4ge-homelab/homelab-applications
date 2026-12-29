@@ -1,0 +1,100 @@
+{
+  "captured_at": "2026-12-29",
+  "purpose": "Phase 0 DNS rollback snapshot; Cloudflare ttl 1 means automatic",
+  "names": [
+    {
+      "zone": "chik4ge.me",
+      "name": "mc.chik4ge.me",
+      "records": [
+        {
+          "id": "295be4e146e09c3c56e4b18063b15682",
+          "type": "CNAME",
+          "content": "k8s-ext-gateway.chik4ge.me",
+          "ttl": 1,
+          "proxied": false
+        }
+      ]
+    },
+    {
+      "zone": "chik4ge.me",
+      "name": "_minecraft._tcp.mc.chik4ge.me",
+      "records": [
+        {
+          "id": "56feff5c49de39781472364479b79e09",
+          "type": "SRV",
+          "content": "0 25565 mc.chik4ge.me",
+          "ttl": 1,
+          "proxied": false,
+          "priority": 0,
+          "data": {
+            "port": 25565,
+            "priority": 0,
+            "target": "mc.chik4ge.me",
+            "weight": 0
+          }
+        }
+      ]
+    },
+    {
+      "zone": "cube-region.org",
+      "name": "vanilla.cube-region.org",
+      "records": []
+    },
+    {
+      "zone": "cube-region.org",
+      "name": "_minecraft._tcp.vanilla.cube-region.org",
+      "records": [
+        {
+          "id": "cf763c11add00b19d9bdb6157685440a",
+          "type": "SRV",
+          "content": "0 25567 cube-region.org",
+          "ttl": 1,
+          "proxied": false,
+          "priority": 0,
+          "data": {
+            "port": 25567,
+            "priority": 0,
+            "target": "cube-region.org",
+            "weight": 0
+          }
+        }
+      ]
+    },
+    {
+      "zone": "cube-region.org",
+      "name": "miniaturia.cube-region.org",
+      "records": [
+        {
+          "id": "660bbf5e9cb8eb7bb7d6b0607fae084b",
+          "type": "A",
+          "content": "217.142.235.97",
+          "ttl": 1,
+          "proxied": false
+        }
+      ]
+    },
+    {
+      "zone": "cube-region.org",
+      "name": "_minecraft._tcp.miniaturia.cube-region.org",
+      "records": []
+    },
+    {
+      "zone": "cube-region.org",
+      "name": "cocricot.cube-region.org",
+      "records": [
+        {
+          "id": "afc28f4f3252a6c72f9152132fefa1d1",
+          "type": "A",
+          "content": "217.142.235.97",
+          "ttl": 1,
+          "proxied": false
+        }
+      ]
+    },
+    {
+      "zone": "cube-region.org",
+      "name": "_minecraft._tcp.cocricot.cube-region.org",
+      "records": []
+    }
+  ]
+}

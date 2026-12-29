@@ -1,0 +1,93 @@
+{
+  "tcproute": {
+    "namespace": "minecraft-vanilla-local",
+    "name": "minecraft-vanilla-local",
+    "spec": {
+      "parentRefs": [
+        {
+          "group": "gateway.networking.k8s.io",
+          "kind": "Gateway",
+          "name": "envoy-gateway-external",
+          "namespace": "envoy-gateway",
+          "sectionName": "minecraft"
+        }
+      ],
+      "rules": [
+        {
+          "backendRefs": [
+            {
+              "group": "",
+              "kind": "Service",
+              "name": "minecraft-vanilla-local",
+              "port": 25565,
+              "weight": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "clienttrafficpolicy": {
+    "namespace": "envoy-gateway",
+    "name": "envoy-gateway-external-proxy-protocol",
+    "spec": {
+      "enableProxyProtocol": true,
+      "targetRefs": [
+        {
+          "group": "gateway.networking.k8s.io",
+          "kind": "Gateway",
+          "name": "envoy-gateway-external"
+        }
+      ]
+    }
+  },
+  "gateway": {
+    "namespace": "envoy-gateway",
+    "name": "envoy-gateway-external",
+    "spec": {
+      "gatewayClassName": "envoy-gateway",
+      "infrastructure": {
+        "parametersRef": {
+          "group": "gateway.envoyproxy.io",
+          "kind": "EnvoyProxy",
+          "name": "envoy-gateway-external"
+        }
+      },
+      "listeners": [
+        {
+          "allowedRoutes": {
+            "namespaces": {
+              "from": "All"
+            }
+          },
+          "hostname": "*.chik4ge.me",
+          "name": "https",
+          "port": 443,
+          "protocol": "HTTPS",
+          "tls": {
+            "certificateRefs": [
+              {
+                "group": "",
+                "kind": "Secret",
+                "name": "wildcard-chik4ge-me-tls"
+              }
+            ],
+            "mode": "Terminate"
+          }
+        },
+        {
+          "allowedRoutes": {
+            "namespaces": {
+              "from": "All"
+            }
+          },
+          "name": "minecraft",
+          "port": 25565,
+          "protocol": "TCP"
+        }
+      ]
+    }
+  },
+  "captured_at": "2026-12-29",
+  "purpose": "Phase 0 public routing rollback snapshot"
+}
