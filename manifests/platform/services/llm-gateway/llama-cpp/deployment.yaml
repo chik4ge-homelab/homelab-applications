@@ -34,7 +34,7 @@ spec:
           effect: PreferNoSchedule
       initContainers:
         - name: verify-c2-lite-model
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:7d93443f5a4f169be027f8a71e8e964a9faa4b70f503a69e6d9069e9d85f18ad
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:807ea74578607055e19d92b18c5afa2fb914583940d0c3c83502e0f8586c3b6c
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
@@ -81,7 +81,7 @@ spec:
               mountPath: /opt/c2-lite-tools
               readOnly: true
         - name: seed-c2-local-cache
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:7d93443f5a4f169be027f8a71e8e964a9faa4b70f503a69e6d9069e9d85f18ad
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:807ea74578607055e19d92b18c5afa2fb914583940d0c3c83502e0f8586c3b6c
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
@@ -132,7 +132,7 @@ spec:
               mountPath: /c2-local-cache
       containers:
         - name: strata-c2-lite
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:7d93443f5a4f169be027f8a71e8e964a9faa4b70f503a69e6d9069e9d85f18ad
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:807ea74578607055e19d92b18c5afa2fb914583940d0c3c83502e0f8586c3b6c
           imagePullPolicy: IfNotPresent
           command:
             - /opt/strata/terminal/python/bin/python3

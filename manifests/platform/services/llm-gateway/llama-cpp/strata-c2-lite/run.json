@@ -36,6 +36,8 @@
     "--conversation-spill-min-tokens", "1024"
   ],
   "env": {
+    "NCX_SAVE_TURNS": "6",
+    "NCX_SAVE_IDLE_SEC": "60",
     "NCX_PROFILE": "/data/Strata-data/models/c2-lite/experts.profile",
     "NCX_CPU_ISA": "avx2",
     "NCX_RAM_KEEP_GIB": "6",

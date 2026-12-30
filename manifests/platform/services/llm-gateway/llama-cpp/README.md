@@ -27,7 +27,7 @@ Pi's levels map to C2 as `off` → `none`, `minimal`/`low` → `low`,
 
 Persistent disk conversation checkpoints use the C2-native `ncx` K/V state
 writer, not a text-only prompt cache. The cache is under
-`/data/Strata-data/models/c2-lite/conversation-cache`, capped at 24 GiB, and
+`/c2-local-cache/conversation-cache`, capped at 24 GiB, and
 keeps at least 4 GiB free on the PVC. It is keyed by the base model and vision
 pack fingerprints, engine version, KV type, context, vision mode, and state
 geometry. A successful longer request atomically publishes its state before
@@ -41,10 +41,20 @@ The cache can hold approximately eight full 256K BF16 K/V snapshots at the
 configured cap, subject to actual checkpoint geometry and free space. Full
 snapshots are roughly 2.8 GiB on this deployment. A checkpoint replacement
 temporarily needs space for the new file while the previous file remains
-available. Saves happen after a response
-has been flushed, so the next queued request can wait for the disk write. The
-cache is new and model-specific; it does not remove or rewrite existing model
-files or other checkpoint data.
+available. The serve thread commits a dirty snapshot before switching to
+another conversation, after 60 idle seconds or at the sixth eligible turn.
+Set NCX_SAVE_IDLE_SEC (1–3600) and NCX_SAVE_TURNS (1–100) in
+strata-c2-lite/run.json. A value of 1 for turns restores eager saves.
+A crash may require re-prefill of recent turns. Clean engine exit attempts
+a final flush. A request arriving during a save waits for that save.
+
+For C2 text history, an empty thinking pair omitted after [/INST] is
+accepted only if the answer matches through EOS. KV restore always
+requires exact tokens and matching images. Check the strata:checkpoint_*
+counters on /metrics/prometheus with job="llama-cpp" only. Bytes count
+committed sessions, excluding metadata and filesystem overhead.
+Switch-heavy traffic still writes frequently. Compare host03 sda writes
+and time to first token over equivalent request mixes before tuning.
 
 The native image path loads the official pinned `NemoChonk-Nano-95B-A7B-Vision.strata`
 Pixtral encoder/projector on CPU. Small CPU-side image encoding may use roughly
