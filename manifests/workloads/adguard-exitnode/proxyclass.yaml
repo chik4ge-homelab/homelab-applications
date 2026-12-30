@@ -9,7 +9,5 @@ spec:
       dnsConfig:
         nameservers:
           - 10.96.0.53
-      tailscaleContainer:
-        env:
-          - name: TS_ACCEPT_DNS
-            value: "false"
+      # Operator v1.106.6's generated Connector config already sets AcceptDNS=false.
+      # Do not add TS_ACCEPT_DNS here: containerboot rejects it with versioned config.
