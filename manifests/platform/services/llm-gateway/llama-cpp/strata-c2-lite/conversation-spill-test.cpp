@@ -1,3 +1,4 @@
+#include "src/nemochonk/ncx/ncx_host_spill.hpp"
 #include "strata/core/conversation_spill.hpp"
 
 #include <algorithm>
@@ -71,6 +72,70 @@ int main() {
     std::filesystem::remove_all(root, ec);
     const SessionFileIdentity id{0x1234, 0x5678};
     std::string error;
+    {
+        constexpr size_t gib = 1ull << 30;
+        check(ncx::host_admit(gib, 2*gib, 3*gib, 13.0*gib), "host-cache admission");
+        check(!ncx::host_admit(gib, 2*gib, 3*gib, 11.9*gib), "keep restore scratch and safety floor");
+        check(!ncx::host_admit(2*gib, 2*gib, 3*gib, 32.0*gib), "respect cap");
+        std::vector<uint8_t> dsa(2 * 4 * (8 + 8 + 4)), ring(4 * (8 + 8));
+        for (size_t i = 0; i < dsa.size(); ++i) dsa[i] = (uint8_t)i;
+        for (size_t i = 0; i < ring.size(); ++i) ring[i] = (uint8_t)(255 - i);
+        std::vector<SessionKvSource> src;
+        check(ncx::host_sources(dsa, ring, 2, 4, 8, 2, 1, 1, 4, 4, src), "parked buffer geometry");
+        check(!ncx::host_sources(dsa, ring, 2, 4, 8, 2, 1, 1, 4, 5, src), "reject wrong MTP size");
+        ConversationSpill tier;
+        check(tier.open(root / "host", 32u << 20, error, nullptr, &id), "open host test");
+        auto meta = meta_for({1, 2, 3, 4});
+        uint64_t seq = 0;
+        check(tier.put_streamed(meta, src, id, error, &seq), "stream parked KV");
+        SavedConversation out;
+        check(tier.take_serial(seq, id, {}, out, error) && out.kv.size()==3, "read parked KV");
+        size_t off = 0;
+        for (size_t i = 0; i < out.kv.size(); ++i) {
+            if (i == 2) off = 0;
+            const auto& data = i == 2 ? ring : dsa;
+            const auto& v = out.kv[i];
+            for (const auto* b : {&v.k, &v.v, &v.k_scale, &v.v_scale, &v.pooled}) {
+                if (!b->size()) continue;
+                check(b->visit(0, b->size(), [&](const uint8_t* p, size_t n, size_t pos) {
+                    return !std::memcmp(p, data.data()+off+pos, n);
+                }), "each DSA/MTP part round-trips");
+                off += b->size();
+            }
+            if (i) check(off == data.size(), "all bytes accounted for");
+        }
+    }
+    {
+        ConversationSpill tier;
+        check(tier.open(root / "short", 32u << 20, error, nullptr, &id), "open switch test");
+        auto base = meta_for({7,8,9});
+        auto next = meta_for({1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16});
+        uint64_t seq = 0;
+        check(tier.put_streamed(base, source_for(64, 7), id, error, &seq), "save base");
+        check(write(tier, next, 64, 8, id, error), "save next");
+        auto live = base.live.ids;
+        auto target = next.live.ids;
+        target.push_back(23);
+        live.resize(515, 1);
+        size_t n = 0;
+        auto eligible = [&]() { return tier.short_text_switch(seq, live, target, 512, n); };
+        check(!eligible(), "directory entry alone is insufficient");
+        SavedConversation out;
+        check(tier.take_serial(seq, id, {}, out, error), "validate full session");
+        check(eligible() && n == 512, "512 cumulative tokens");
+        live.push_back(2);
+        check(!eligible(), "513 cumulative tokens");
+        live.pop_back();
+        live[1] = 99;
+        check(!eligible(), "divergent base");
+        live[1] = 8;
+        check(!tier.short_text_switch(seq, live, {7,8,9,10}, 512, n), "fork");
+        auto file = tier.find(seq)->file;
+        std::filesystem::resize_file(file, 10);
+        check(!eligible(), "truncated session");
+        std::filesystem::remove(file);
+        check(!eligible(), "missing session");
+    }
     {
         ConversationSpill tier;
         check(tier.open(root / "tekken", 32u << 20, error, nullptr, &id), "open history test");
