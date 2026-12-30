@@ -27,8 +27,8 @@
     "--vision-mode", "cpu",
     "--ram-gib", "0",
     "--vram-reserve-mib", "1024",
-    "--conversation-cache-mib", "256",
-    "--conversation-cache-slots", "1",
+    "--conversation-cache-mib", "4096",
+    "--conversation-cache-slots", "4",
     "--conversation-spill-persist",
     "--conversation-spill-dir", "/c2-local-cache/conversation-cache",
     "--conversation-spill-mib", "24576",
@@ -36,6 +36,8 @@
     "--conversation-spill-min-tokens", "1024"
   ],
   "env": {
+    "NCX_HOST_WRITEBACK": "1",
+    "NCX_SWITCH_DELTA": "512",
     "NCX_SAVE_TURNS": "6",
     "NCX_SAVE_IDLE_SEC": "60",
     "NCX_PROFILE": "/data/Strata-data/models/c2-lite/experts.profile",

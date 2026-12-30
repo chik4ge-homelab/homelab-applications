@@ -41,20 +41,38 @@ The cache can hold approximately eight full 256K BF16 K/V snapshots at the
 configured cap, subject to actual checkpoint geometry and free space. Full
 snapshots are roughly 2.8 GiB on this deployment. A checkpoint replacement
 temporarily needs space for the new file while the previous file remains
-available. The serve thread commits a dirty snapshot before switching to
-another conversation, after 60 idle seconds or at the sixth eligible turn.
-Set NCX_SAVE_IDLE_SEC (1–3600) and NCX_SAVE_TURNS (1–100) in
-strata-c2-lite/run.json. A value of 1 for turns restores eager saves.
-A crash may require re-prefill of recent turns. Clean engine exit attempts
-a final flush. A request arriving during a save waits for that save.
+available.
 
-For C2 text history, an empty thinking pair omitted after [/INST] is
-accepted only if the answer matches through EOS. KV restore always
-requires exact tokens and matching images. Check the strata:checkpoint_*
-counters on /metrics/prometheus with job="llama-cpp" only. Bytes count
-committed sessions, excluding metadata and filesystem overhead.
-Switch-heavy traffic still writes frequently. Compare host03 sda writes
-and time to first token over equivalent request mixes before tuning.
+### Conversation switching
+
+VRAM holds the live state. The serve thread chooses the longest verified
+token and image prefix, preferring live state over DRAM over SSD on ties.
+With NCX_HOST_WRITEBACK=1, up to four recent text sessions share 4096 MiB
+in DRAM. The shared limit covers both the outgoing and incoming parked KV.
+The engine reserves 10 GiB of available host memory at admission for the
+6 GiB safety margin and restore scratch. The pod limit remains 32 GiB.
+A dirty LRU victim is streamed through the regular session writer before
+eviction. Failed writes keep the victim in RAM. Image transitions retain
+the original disk path.
+
+If DRAM admission fails, NCX_SWITCH_DELTA permits up to 512 tokens of
+re-prefill on switches between known text sessions. This requires the
+full previously restored prefix, verified session and index files with
+unchanged identities, and a distinct target. Zero disables this fallback.
+No relaxed prefix comparison is used for KV restore. For C2 text history
+an omitted empty thinking pair after [/INST] can identify a continuation
+only when the answer matches through EOS.
+
+The live turn limit (NCX_SAVE_TURNS=6) carries across exact DRAM hits.
+After NCX_SAVE_IDLE_SEC=60 idle seconds or on graceful engine exit the
+serve thread attempts to flush dirty slots. An incoming request takes
+precedence between idle writes. Crashes can require re-prefill of recent
+turns. Short-switch suffixes are recomputed from their durable base.
+Check the strata:checkpoint_* counters with job="llama-cpp" only. Divide
+committed bytes by completed requests and compare TTFT, decode speed,
+working set, OOM events and host03 sda bytes for similar traffic.
+To restore eager switching, unset both new variables and restore
+256 MiB / one slot. The previous C2 digest can read the same files.
 
 The native image path loads the official pinned `NemoChonk-Nano-95B-A7B-Vision.strata`
 Pixtral encoder/projector on CPU. Small CPU-side image encoding may use roughly
