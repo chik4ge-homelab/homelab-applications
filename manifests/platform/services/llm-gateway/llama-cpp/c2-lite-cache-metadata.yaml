@@ -1,0 +1,85 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c2-lite-cache-metadata
+  labels:
+    app.kubernetes.io/name: c2-lite-cache-metadata
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: c2-lite-cache-metadata
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      imagePullSecrets:
+        - name: strata-ghcr-pull
+      containers:
+        - name: metadata
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1514cea5f6aa516e1f4e0cacb537b7b439baae39b315439d85518c54cd5b9002
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/strata/terminal/python/bin/python3
+          args:
+            - -c
+            - |
+              import json, os, stat
+              root = "/c2-local-cache"
+              cpu = os.path.join(root, "conversation-cache")
+              demand = os.path.join(root, "demand", "conversation-cache")
+              def meta(path):
+                  count = total = 0
+                  if os.path.isdir(path):
+                      for base, dirs, files in os.walk(path, followlinks=False):
+                          for name in files:
+                              full = os.path.join(base, name)
+                              try:
+                                  mode = os.stat(full, follow_symlinks=False).st_mode
+                                  if stat.S_ISREG(mode):
+                                      count += 1
+                                      total += os.stat(full, follow_symlinks=False).st_size
+                              except OSError:
+                                  pass
+                  return count, total
+              fs = os.statvfs(root)
+              cf, cb = meta(cpu)
+              df, db = meta(demand)
+              print(json.dumps({
+                  "pvc_total_bytes": fs.f_blocks * fs.f_frsize,
+                  "pvc_free_bytes": fs.f_bavail * fs.f_frsize,
+                  "cpu_files": cf,
+                  "cpu_logical_bytes": cb,
+                  "demand_exists": os.path.exists(demand),
+                  "demand_files": df,
+                  "demand_logical_bytes": db,
+                  "read_only_mount": bool(fs.f_flag & getattr(os, "ST_RDONLY", 1))
+              }, sort_keys=True, separators=(",", ":")))
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: c2-local-spill-cache
+              mountPath: /c2-local-cache
+              readOnly: true
+      volumes:
+        - name: c2-local-spill-cache
+          persistentVolumeClaim:
+            claimName: c2-lite-local-cache
+            readOnly: true
