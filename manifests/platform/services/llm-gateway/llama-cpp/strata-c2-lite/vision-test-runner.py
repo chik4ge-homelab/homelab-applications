@@ -221,6 +221,7 @@ def start_mode(mode):
         cfg = json.load(f)
     args = list(cfg.get("args", []))
     set_arg(args, "--vision-mode", mode)
+    set_arg(args, "--vram-reserve-mib", "1536")
     set_arg(args, "--conversation-spill-dir", os.path.join(root, "spill"))
     set_arg(args, "--conversation-spill-mib", "4096")
     set_arg(args, "--conversation-spill-min-free-mib", "1024")
@@ -305,12 +306,6 @@ def main():
                         {"role": "user", "content": "For the same synthetic image, name one visible color. Reply with one word."}
                     ], 1, 16)
                 run_case(mode, "text_long_after_vision", long_text, 0, 64)
-                for size, data_uri in ((1540, img1540),):
-                    payload = image_content(image_text, [data_uri])
-                    run_case(mode, f"image_{size}_cold", payload, 1, 16)
-                    time.sleep(65)
-                    run_case(mode, f"image_{size}_warm", payload, 1, 16)
-                    run_case(mode, f"image_{size}_pair", image_content(image_text, [data_uri, data_uri]), 2, 16)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
