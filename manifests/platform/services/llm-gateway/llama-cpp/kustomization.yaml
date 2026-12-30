@@ -4,6 +4,7 @@ resources:
   - c2-lite-model-download-job.yaml
   - c2-lite-vision-download-job.yaml
   - c2-lite-vision-demand-probe.yaml
+  - c2-lite-cache-metadata.yaml
   - c2-lite-local-cache-pv.yaml
   - c2-lite-local-cache-pvc.yaml
   - mistral5-xxs-model-pvc.yaml

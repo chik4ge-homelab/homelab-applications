@@ -1,0 +1,80 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c2-lite-cache-metadata
+  labels:
+    app.kubernetes.io/name: c2-lite-cache-metadata
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: c2-lite-cache-metadata
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      imagePullSecrets:
+        - name: strata-ghcr-pull
+      containers:
+        - name: metadata
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1514cea5f6aa516e1f4e0cacb537b7b439baae39b315439d85518c54cd5b9002
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/strata/terminal/python/bin/python3
+          args:
+            - -I
+            - -B
+            - -c
+            - |
+              import json, os, stat
+              def metadata(root):
+                  count = size = 0
+                  exists = os.path.isdir(root)
+                  if exists:
+                      for base, dirs, files in os.walk(root, followlinks=False):
+                          for name in files:
+                              try:
+                                  info = os.stat(os.path.join(base, name), follow_symlinks=False)
+                              except OSError:
+                                  continue
+                              if stat.S_ISREG(info.st_mode):
+                                  count += 1
+                                  size += info.st_size
+                  return {"exists": exists, "files": count, "bytes": size}
+              fs = os.statvfs("/cache")
+              total = fs.f_blocks * fs.f_frsize
+              free = fs.f_bavail * fs.f_frsize
+              print(json.dumps({
+                  "cpu_root": metadata("/cache/llm-gateway/c2-lite-spill/conversation-cache"),
+                  "demand_root": metadata("/cache/llm-gateway/c2-lite-demand-spill/conversation-cache"),
+                  "pvc_total_bytes": total,
+                  "pvc_available_bytes": free,
+                  "pvc_used_bytes": total - free,
+              }, sort_keys=True, separators=(",", ":")))
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+              readOnly: true
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: c2-lite-local-cache
+            readOnly: true
