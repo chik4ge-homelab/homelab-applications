@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - c2-lite-model-download-job.yaml
   - c2-lite-vision-download-job.yaml
+  - c2-lite-vision-demand-probe.yaml
   - c2-lite-local-cache-pv.yaml
   - c2-lite-local-cache-pvc.yaml
   - mistral5-xxs-model-pvc.yaml
@@ -23,3 +24,6 @@ configMapGenerator:
   - name: c2-lite-tokenizer-tools
     files:
       - tokenizer_from_gguf.py=strata-c2-lite/tokenizer_from_gguf.py
+  - name: c2-lite-vision-demand-probe-runner
+    files:
+      - runner.py=strata-c2-lite/vision-demand-probe-runner.py
