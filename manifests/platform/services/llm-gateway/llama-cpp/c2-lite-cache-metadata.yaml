@@ -1,18 +1,18 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: c2-lite-cache-metadata
+  name: c2-lite-cache-metadata-final
   labels:
-    app.kubernetes.io/name: c2-lite-cache-metadata
+    app.kubernetes.io/name: c2-lite-cache-metadata-final
   annotations:
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "3"
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 300
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: c2-lite-cache-metadata
+        app.kubernetes.io/name: c2-lite-cache-metadata-final
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false

@@ -7,7 +7,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: 0
+  replicas: 1
   strategy:
     type: Recreate
   selector:
@@ -80,35 +80,24 @@ spec:
             - name: c2-lite-tokenizer-tools
               mountPath: /opt/c2-lite-tools
               readOnly: true
-        - name: seed-c2-local-cache
+        - name: prepare-c2-demand-cache
           image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1514cea5f6aa516e1f4e0cacb537b7b439baae39b315439d85518c54cd5b9002
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
             - |
               set -eu
-              src=/data/Strata-data/models/c2-lite/conversation-cache
-              root=/c2-local-cache/llm-gateway/c2-lite-spill
+              root=/c2-local-cache/llm-gateway/c2-lite-demand-spill
               dst="$root/conversation-cache"
-              tmp="$root/.conversation-cache.importing"
-              if [ -d "$dst" ]; then
-                echo 'Local C2 checkpoint directory already exists; keeping it.'
-                exit 0
-              fi
               if [ -e "$dst" ]; then
-                echo 'Local C2 checkpoint path exists but is not a directory; refusing to replace it.' >&2
-                exit 1
+                if [ ! -d "$dst" ]; then
+                  echo 'Demand checkpoint path exists but is not a directory; refusing to replace it.' >&2
+                  exit 1
+                fi
+              else
+                mkdir -p "$dst"
               fi
-              mkdir -p "$root"
-              rm -rf "$tmp"
-              mkdir -p "$tmp"
-              if [ -d "$src" ]; then
-                cp -a "$src"/. "$tmp"/
-              fi
-              sync
-              mv "$tmp" "$dst"
-              sync
-              echo 'Seeded local C2 checkpoints from the Ceph-backed model volume.'
+              echo 'Prepared an empty demand-specific C2 checkpoint directory.'
           resources:
             requests:
               cpu: 250m
@@ -125,9 +114,6 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:
-            - name: qwen-data
-              mountPath: /data
-              readOnly: true
             - name: c2-local-spill-cache
               mountPath: /c2-local-cache
       containers:
@@ -175,7 +161,7 @@ spec:
               mountPath: /data
             - name: c2-local-spill-cache
               mountPath: /c2-local-cache
-              subPath: llm-gateway/c2-lite-spill
+              subPath: llm-gateway/c2-lite-demand-spill
             - name: c2-lite-run
               mountPath: /etc/c2-lite/run.json
               subPath: run.json
