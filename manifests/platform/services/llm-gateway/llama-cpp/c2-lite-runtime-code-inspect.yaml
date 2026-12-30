@@ -1,0 +1,72 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c2-lite-runtime-code-inspect
+  labels:
+    app.kubernetes.io/name: c2-lite-runtime-code-inspect
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: c2-lite-runtime-code-inspect
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      imagePullSecrets:
+        - name: strata-ghcr-pull
+      containers:
+        - name: inspect
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1514cea5f6aa516e1f4e0cacb537b7b439baae39b315439d85518c54cd5b9002
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/strata/terminal/python/bin/python3
+          args:
+            - -c
+            - |
+              import json, pathlib, re
+              files = [pathlib.Path("/opt/strata/terminal/serve/server.py"), pathlib.Path("/opt/strata/nemochonk/strata-nemochonk")]
+              pattern = re.compile(r"(?i)(?:error.{0,80}(?:init|vision|image)|(?:init|vision|image).{0,80}(?:error|result)|result.{0,40}init)")
+              for path in files:
+                  if not path.exists():
+                      print(json.dumps({"file":path.name,"state":"missing"},separators=(",",":")))
+                      continue
+                  if path.suffix == ".py":
+                      try:
+                          lines = path.read_text(errors="ignore").splitlines()
+                      except OSError:
+                          lines = []
+                      for number, line in enumerate(lines, 1):
+                          if pattern.search(line):
+                              safe = re.sub(r"[^A-Za-z0-9 _=:,%./()\-]", "?", line)[:160]
+                              print(json.dumps({"file":path.name,"line":number,"code":safe},separators=(",",":")))
+                  else:
+                      try:
+                          data = path.read_bytes()
+                          strings = re.findall(rb"[ -~]{8,}", data)
+                      except OSError:
+                          strings = []
+                      for raw in strings:
+                          line = raw.decode("ascii","ignore")
+                          if pattern.search(line):
+                              safe = re.sub(r"[^A-Za-z0-9 _=:,%./()\-]", "?", line)[:160]
+                              print(json.dumps({"file":path.name,"code":safe},separators=(",",":")))
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+              ephemeral-storage: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
