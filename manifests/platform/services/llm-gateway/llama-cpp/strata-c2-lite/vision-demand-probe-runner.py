@@ -180,11 +180,16 @@ def main():
         image_message = [{"type": "text", "text": prompt},
                          {"type": "image_url", "image_url": {"url": image768}}]
         long_text = "Synthetic sequence " + " ".join("v" + str(i % 997) for i in range(6000)) + ". Reply with a short numeric summary."
+        very_long_text = "Synthetic sequence " + " ".join("v" + str(i % 997) for i in range(100000)) + ". Reply with a short numeric summary."
         cases = [
             ("legacy_malformed_768_messages", image_message, 1, 16, None),
             ("image_768_correct_shape", [{"role": "user", "content": image_message}], 1, 2, "none"),
             ("image_1540_cold", [{"role": "user", "content": [
                 {"type": "text", "text": "Describe this synthetic color checker in one phrase."},
+                {"type": "image_url", "image_url": {"url": image1540}},
+            ]}], 1, 2, "none"),
+            ("long_context_1540_image", [{"role": "user", "content": [
+                {"type": "text", "text": very_long_text},
                 {"type": "image_url", "image_url": {"url": image1540}},
             ]}], 1, 2, "none"),
             ("text_long_after_images", [{"role": "user", "content": long_text}], 0, 64, "none"),
