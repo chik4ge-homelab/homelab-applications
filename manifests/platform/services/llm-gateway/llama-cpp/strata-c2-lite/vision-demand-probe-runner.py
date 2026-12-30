@@ -179,26 +179,16 @@ def main():
         prompt = "Count the visible checker tiles and reply with one integer."
         image_message = [{"type": "text", "text": prompt},
                          {"type": "image_url", "image_url": {"url": image768}}]
+        long_text = "Synthetic sequence " + " ".join("v" + str(i % 997) for i in range(6000)) + ". Reply with a short numeric summary."
         cases = [
-            ("image_768_cold_default", [{"role": "user", "content": image_message}], 1, 16, None),
-            ("image_768_warm_default", [{"role": "user", "content": image_message}], 1, 16, None),
-            ("image_768_continuation", [
-                {"role": "user", "content": image_message},
-                {"role": "assistant", "content": "256"},
-                {"role": "user", "content": "Name one visible color in the same synthetic image."},
-            ], 1, 2, "none"),
+            ("legacy_malformed_768_messages", image_message, 1, 16, None),
+            ("image_768_correct_shape", [{"role": "user", "content": image_message}], 1, 2, "none"),
             ("image_1540_cold", [{"role": "user", "content": [
                 {"type": "text", "text": "Describe this synthetic color checker in one phrase."},
                 {"type": "image_url", "image_url": {"url": image1540}},
             ]}], 1, 2, "none"),
-            ("image_768_pair", [{"role": "user", "content": [
-                {"type": "text", "text": "Compare these two identical synthetic checker images."},
-                {"type": "image_url", "image_url": {"url": image768}},
-                {"type": "image_url", "image_url": {"url": image768}},
-            ]}], 2, 2, "none"),
-            ("text_long_after_images", "Synthetic sequence " + " ".join("v" + str(i % 997) for i in range(6000)) +
-             ". Reply with a short numeric summary.", 0, 64, "none"),
-            ("text_default_reasoning_16", prompt, 0, 16, None),
+            ("text_long_after_images", [{"role": "user", "content": long_text}], 0, 64, "none"),
+            ("text_default_reasoning_16", [{"role": "user", "content": prompt}], 0, 16, None),
         ]
         log_count = 0
         for label, messages, image_count, max_tokens, effort in cases:
