@@ -9,6 +9,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -54,6 +55,34 @@ def gpu_read():
         return tuple(int(x.strip()) for x in out.strip().splitlines()[0].split(",")[:3])
     except Exception:
         return None
+
+
+class GpuSampler:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.current = None
+        self.peak = None
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.stop.is_set():
+            sample = gpu_read()
+            if sample:
+                with self.lock:
+                    if self.current is not None:
+                        self.peak = max(self.peak or 0, sample[0])
+            self.stop.wait(0.5)
+
+    def begin(self, label):
+        with self.lock:
+            self.current, self.peak = label, None
+
+    def end(self, label):
+        with self.lock:
+            peak = self.peak if self.current == label else None
+            self.current = None
+            return peak
 
 
 def http_json(path: str, obj=None, timeout=30):
@@ -126,7 +155,7 @@ def main():
     config["log"] = str(work / "engine.log")
     config["host"] = "127.0.0.1"
     config["port"] = 8000
-    config["max_tokens"] = 8
+    config["max_tokens"] = 64
     config_path = work / "run.json"
     config_path.write_text(json.dumps(config, separators=(",", ":")))
     env = os.environ.copy()
@@ -139,30 +168,56 @@ def main():
         stdout=server_log, stderr=subprocess.STDOUT,
     )
     results = []
+    sampler = GpuSampler()
+    sampler.thread.start()
     try:
         start = time.monotonic()
         wait_ready(proc)
         ready_s = round(time.monotonic() - start, 2)
-        payload = base64.b64encode(png(768)).decode("ascii")
+        image768 = "data:image/png;base64," + base64.b64encode(png(768)).decode("ascii")
+        image1540 = "data:image/png;base64," + base64.b64encode(png(1540)).decode("ascii")
+        prompt = "Count the visible checker tiles and reply with one integer."
+        image_message = [{"type": "text", "text": prompt},
+                         {"type": "image_url", "image_url": {"url": image768}}]
         cases = [
-            ("image_default_reasoning_16", [
-                {"type": "text", "text": "Count the visible checker tiles and reply with one integer."},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + payload}},
-            ], 1),
-            ("text_default_reasoning_16", "Count the visible checker tiles and reply with one integer.", 0),
+            ("image_768_cold_default", [{"role": "user", "content": image_message}], 1, 16, None),
+            ("image_768_warm_default", [{"role": "user", "content": image_message}], 1, 16, None),
+            ("image_768_continuation", [
+                {"role": "user", "content": image_message},
+                {"role": "assistant", "content": "256"},
+                {"role": "user", "content": "Name one visible color in the same synthetic image."},
+            ], 1, 2, "none"),
+            ("image_1540_cold", [{"role": "user", "content": [
+                {"type": "text", "text": "Describe this synthetic color checker in one phrase."},
+                {"type": "image_url", "image_url": {"url": image1540}},
+            ]}], 1, 2, "none"),
+            ("image_768_pair", [{"role": "user", "content": [
+                {"type": "text", "text": "Compare these two identical synthetic checker images."},
+                {"type": "image_url", "image_url": {"url": image768}},
+                {"type": "image_url", "image_url": {"url": image768}},
+            ]}], 2, 2, "none"),
+            ("text_long_after_images", "Synthetic sequence " + " ".join("v" + str(i % 997) for i in range(6000)) +
+             ". Reply with a short numeric summary.", 0, 64, "none"),
+            ("text_default_reasoning_16", prompt, 0, 16, None),
         ]
-        for label, content, image_count in cases:
-            request = {"model": "c2-lite", "messages": [{"role": "user", "content": content}],
-                       "max_tokens": 16, "temperature": 0}
+        log_count = 0
+        for label, messages, image_count, max_tokens, effort in cases:
+            request = {"model": "c2-lite", "messages": messages, "max_tokens": max_tokens, "temperature": 0}
+            if effort is not None:
+                request["reasoning_effort"] = effort
             before = gpu_read()
             t0 = time.monotonic()
             status, body, message = 0, {}, None
+            sampler.begin(label)
             try:
                 status, body = http_json("/v1/chat/completions", request, timeout=900)
             except urllib.error.HTTPError as exc:
                 status = int(exc.code)
                 message = error_message(exc)
+            except Exception as exc:
+                message = type(exc).__name__
             elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
+            peak = sampler.end(label)
             after = gpu_read()
             usage = body.get("usage", {}) if isinstance(body, dict) else {}
             metrics = {}
@@ -189,7 +244,10 @@ def main():
                 "reused_tokens": metrics.get("reused"),
                 "gpu_before_mib": before[0] if before else None,
                 "gpu_after_mib": after[0] if after else None,
+                "gpu_peak_mib": peak,
             })
+            if status == 0 or status >= 500 or (message and "out_of_memory" in message.lower()):
+                break
         log_lines = []
         try:
             pattern = re.compile(r"^\[ncx\] picture \d+x\d+: \d+ tokens in [0-9.]+ s \([0-9.]+ in the reader\)$")
@@ -204,6 +262,8 @@ def main():
         emit(mode="demand", phase="runner", error=type(exc).__name__, detail=str(exc)[:200])
         return 2
     finally:
+        sampler.stop.set()
+        sampler.thread.join(timeout=3)
         if proc.poll() is None:
             proc.send_signal(signal.SIGTERM)
             try:
