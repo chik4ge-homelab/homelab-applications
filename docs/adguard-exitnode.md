@@ -10,6 +10,13 @@ and its node health checks. Its route is attached only to
 `envoy-gateway-internal`, which is a Tailscale LoadBalancer and uses the existing
 `*.chik4ge.me` certificate.
 
+The Connector and ProxyClass are cluster-scoped resources in Tailscale Operator
+v1.106.6; the operator places the Connector's generated Pod in `tailscale`.
+The operator's versioned Connector config sets `AcceptDNS=false`, so the
+ProxyClass only needs to set Pod DNS to AdGuard. Do not add `TS_ACCEPT_DNS` to
+`tailscaleContainer.env`: `containerboot` rejects that legacy environment flag
+when the operator supplies `TS_EXPERIMENTAL_VERSIONED_CONFIG_DIR`.
+
 The expected dashboard URL is <https://adguard.chik4ge.me>. It is available only
 from the tailnet through the internal Gateway. The route does not attach to the
 external Gateway or Cloudflare Tunnel. AdGuard's own `admin` login is also
@@ -105,6 +112,10 @@ Deployment after the probe. Do not stop CoreDNS or the cluster to run this test.
 - If DNS probes fail while the Pod is ready, inspect AdGuard logs and the
   Connector Pod. The Connector has no DNS fallback, so its DNS can fail while
   AdGuard is unavailable.
+- If a client gets a TCP timeout for the dashboard, confirm the client is
+  connected to Tailscale: `adguard.chik4ge.me` points to the internal Gateway's
+  Tailscale IP. The HTTPRoute and its backend Cilium policy are separate checks
+  after that Tailscale connection succeeds.
 - If filter downloads fail, check the AdGuard Pod logs, outbound TCP 443, and
   upstream DNS access to `1.1.1.1`/`9.9.9.9` on TCP/UDP 53.
 - If the Pod is OOMKilled during filter updates, raise its memory limit from
