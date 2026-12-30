@@ -745,6 +745,49 @@ prometheus.remote_write "default" {
   }
 }
 
+// Check both ordinary name resolution and a rule in the default AdGuard DNS
+// filter. This uses DNS queries, not an HTTP health endpoint.
+prometheus.exporter.blackbox "adguard_dns" {
+  config = `modules:
+  adguard_dns_success:
+    prober: dns
+    timeout: 3s
+    dns:
+      preferred_ip_protocol: ip4
+      query_name: example.com
+      query_type: A
+      valid_rcodes:
+        - NOERROR
+  adguard_dns_blocked:
+    prober: dns
+    timeout: 3s
+    dns:
+      preferred_ip_protocol: ip4
+      query_name: pagead2.googlesyndication.com
+      query_type: A
+      valid_rcodes:
+        - NXDOMAIN
+`
+
+  target {
+    name    = "adguard-dns-success"
+    address = "10.96.0.53:53"
+    module  = "adguard_dns_success"
+  }
+
+  target {
+    name    = "adguard-dns-blocked"
+    address = "10.96.0.53:53"
+    module  = "adguard_dns_blocked"
+  }
+}
+
+prometheus.scrape "adguard_dns" {
+  targets         = prometheus.exporter.blackbox.adguard_dns.targets
+  scrape_interval = "1m"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
 // Keep indexed labels focused on stable source context. Pod identity remains
 // searchable as structured metadata instead of creating a stream per pod.
 discovery.relabel "pod_logs" {

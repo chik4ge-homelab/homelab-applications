@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adguard-home-bootstrap
+  labels:
+    app.kubernetes.io/name: adguard-home
+data:
+  AdGuardHome.yaml: |
+    schema_version: 35
+    http:
+      address: 0.0.0.0:3000
+    users:
+      - name: admin
+        password: "__ADGUARD_ADMIN_PASSWORD_HASH__"
+    auth_attempts: 5
+    block_auth_min: 15
+    language: ja
+    theme: auto
+    dns:
+      bind_hosts:
+        - 0.0.0.0
+      port: 53
+      upstream_dns:
+        - https://cloudflare-dns.com/dns-query
+        - https://dns.quad9.net/dns-query
+      bootstrap_dns:
+        - 1.1.1.1
+        - 9.9.9.9
+      fallback_dns: []
+      upstream_mode: load_balance
+      cache_enabled: true
+      cache_size: 4194304
+      ratelimit: 0
+    filtering:
+      protection_enabled: true
+      filtering_enabled: true
+      blocking_mode: nxdomain
+      filters_update_interval: 24
+    filters:
+      - enabled: true
+        url: https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+        name: AdGuard DNS filter
+        id: 1
+    querylog:
+      enabled: true
+      file_enabled: true
+      interval: 84h
+      size_memory: 1000
+    statistics:
+      enabled: true
+      interval: 168h
+    log:
+      enabled: true
+      file: ""
+      local_time: false
+      max_backups: 3
+      max_size: 100
+      max_age: 3
+      compress: false
+      verbose: false
+    dhcp:
+      enabled: false
+  bootstrap.sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+
+    config_file=/data/conf/AdGuardHome.yaml
+    tmp_config=
+    cleanup() {
+      if [ -n "$tmp_config" ]; then
+        rm -f "$tmp_config"
+      fi
+    }
+    trap cleanup EXIT
+
+    if [ ! -s "$config_file" ]; then
+      if [ ! -s /run/secrets/admin/password ]; then
+        echo "AdGuard Home bootstrap: admin password Secret is missing or empty" >&2
+        exit 1
+      fi
+
+      # The password is read from the mounted Secret on stdin. Do not pass it
+      # as a command argument, environment variable, or log output.
+      hash_line=$(/usr/local/apache2/bin/htpasswd -n -i -B -C 12 admin < /run/secrets/admin/password)
+      case "$hash_line" in
+        'admin:$2y$12$'*|'admin:$2b$12$'*|'admin:$2a$12$'*) ;;
+        *)
+          echo "AdGuard Home bootstrap: htpasswd did not return a bcrypt cost-12 hash" >&2
+          exit 1
+          ;;
+      esac
+      password_hash=${hash_line#admin:}
+
+      mkdir -p /data/conf /data/work
+      chown -R 65534:65534 /data
+      tmp_config=$(mktemp /data/conf/AdGuardHome.yaml.XXXXXX)
+      sed "s|__ADGUARD_ADMIN_PASSWORD_HASH__|${password_hash}|g" \
+        /bootstrap/AdGuardHome.yaml > "$tmp_config"
+      if grep -q '__ADGUARD_ADMIN_PASSWORD_HASH__' "$tmp_config"; then
+        echo "AdGuard Home bootstrap: password hash placeholder was not replaced" >&2
+        exit 1
+      fi
+      chmod 0600 "$tmp_config"
+      chown 65534:65534 "$tmp_config"
+      mv "$tmp_config" "$config_file"
+      tmp_config=
+    fi

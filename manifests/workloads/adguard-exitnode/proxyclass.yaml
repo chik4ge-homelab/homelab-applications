@@ -1,0 +1,15 @@
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: exit-adblock
+spec:
+  statefulSet:
+    pod:
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+          - 10.96.0.53
+      tailscaleContainer:
+        env:
+          - name: TS_ACCEPT_DNS
+            value: "false"
