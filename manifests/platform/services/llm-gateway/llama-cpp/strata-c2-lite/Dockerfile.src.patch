@@ -733,7 +733,7 @@ index 0000000..b091eb4
 +};
 +}
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
-index 2620755..12052e1 100644
+index 2620755..10ab8de 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
 @@ -96,7 +96,7 @@ static void ncx_ckpt_save(Engine& e, NcxCkpt& c, const uint8_t* staged = nullptr
@@ -1090,7 +1090,7 @@ index 2620755..12052e1 100644
 -    auto park_live = [&](const NcxParkedConv* protect = nullptr) {
 -        if (!conv_on || e.pos < conv_min_tokens || live.size() < (size_t)e.pos) return;
 +    const bool tiered = disk_on && conv_on && ncx::bounded_setting("NCX_HOST_WRITEBACK", 0, 1);
-+    const size_t ram_cap = std::min<size_t>(conv_cache_bytes, 3584ull << 20);
++    const size_t ram_cap = std::min<size_t>(conv_cache_bytes, 4096ull << 20);
 +    auto write_parked = [&](NcxParkedConv& p, const char* reason) -> bool {
 +        if (!p.dirty_turns) return true;
 +        try {
@@ -1611,9 +1611,18 @@ index 3085373..f4c8948 100644
      return "\n".join(out) + "\n"
  
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 79526eb..01cb788 100644
+index 79526eb..1d37fdc 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
+@@ -475,7 +475,7 @@ def popen(what: str, args: list, role: str = "engine", **kw):
+ 
+ 
+ # How long close() gives the engine at each step of ending it (seconds). Module values so that a test can shorten them.
+-ENGINE_QUIT_WAIT_S, ENGINE_TERM_WAIT_S, ENGINE_KILL_WAIT_S = 20, 5, 20
++ENGINE_QUIT_WAIT_S, ENGINE_TERM_WAIT_S, ENGINE_KILL_WAIT_S = 60, 5, 20
+ 
+ 
+ def end_leftover_engines(exe: str) -> None:
 @@ -799,6 +799,11 @@ class ConvCacheLog:
      NCX_ON = re.compile(r"\[ncx\] serve: host-RAM conversation cache ON \((\d+) MiB, (\d+) slots")
      NCX_PARK = re.compile(r"\[ncx\] conv-cache: parked (\d+) tokens .*?slots=(\d+)/(\d+)\s+used=([\d.]+)/(\d+)\s+MiB(?:\s+evictions=(\d+))?")
