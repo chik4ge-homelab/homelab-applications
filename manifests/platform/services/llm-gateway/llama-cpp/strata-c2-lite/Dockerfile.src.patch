@@ -1,3 +1,27 @@
+diff --git a/engine/include/strata/core/c2_lineage.hpp b/engine/include/strata/core/c2_lineage.hpp
+new file mode 100644
+index 0000000..270c416
+--- /dev/null
++++ b/engine/include/strata/core/c2_lineage.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++#include <cstddef>
++#include <algorithm>
++#include <vector>
++
++namespace strata::core {
++// Tekken v15 omits the empty thinking pair on historical turns. Compare
++// the entire assistant answer through EOS. Never use this for KV restore:
++// the two renderings have different positions and must be re-prefilled.
++inline bool c2_history_append(const std::vector<int>& old, const std::vector<int>& next) {
++    if (old.size() < 4 || next.size() <= old.size()) return false;
++    const auto mismatch = std::mismatch(old.begin(), old.end(), next.begin());
++    const auto pos = static_cast<std::size_t>(mismatch.first - old.begin());
++    if (!pos || pos + 2 >= old.size() || old[pos - 1] != 4 ||
++        old[pos] != 34 || old[pos + 1] != 35 || next[old.size() - 2] != 2) return false;
++    return std::equal(old.begin() + pos + 2, old.end(), next.begin() + pos);
++}
++}
 diff --git a/engine/include/strata/core/conversation_cache.hpp b/engine/include/strata/core/conversation_cache.hpp
 index f482970..0259514 100644
 --- a/engine/include/strata/core/conversation_cache.hpp
@@ -28,10 +52,18 @@ index fd516fa..ec3ac25 100644
      // the most bytes of each running-state array (gdn, ple, tails, dead, block_pos), live and per checkpoint
      std::array<uint64_t, 5> max_state_bytes{UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
 diff --git a/engine/include/strata/core/conversation_spill.hpp b/engine/include/strata/core/conversation_spill.hpp
-index d7ba601..6e82565 100644
+index d7ba601..2f8cc0d 100644
 --- a/engine/include/strata/core/conversation_spill.hpp
 +++ b/engine/include/strata/core/conversation_spill.hpp
-@@ -81,7 +81,8 @@ inline uint64_t spill_start_cap(uint64_t free_bytes, int64_t flag_mib, uint64_t
+@@ -19,6 +19,7 @@
+ // them.  A peer's serial carries the folder's number in its high bits, so two folders never collide on a serial.
+ 
+ #include "strata/core/conversation_cache.hpp"
++#include "strata/core/c2_lineage.hpp"
+ #include "strata/core/conversation_file.hpp"
+ 
+ #include <algorithm>
+@@ -81,7 +82,8 @@ inline uint64_t spill_start_cap(uint64_t free_bytes, int64_t flag_mib, uint64_t
      return spill_default_budget(free_bytes, floor_bytes);
  }
  
@@ -41,7 +73,7 @@ index d7ba601..6e82565 100644
  struct SpillBudget {
      uint64_t cap = 0, used = 0, reserved = 0;
      bool reserve(uint64_t n) {
-@@ -89,6 +90,17 @@ struct SpillBudget {
+@@ -89,6 +91,17 @@ struct SpillBudget {
          reserved += n;
          return true;
      }
@@ -59,7 +91,7 @@ index d7ba601..6e82565 100644
      /// A write ended: its reservation goes; `written` bytes stay (0 when it failed).  A file larger than its reservation is
      /// the caller's to remove when used would pass the cap (fits_after).
      void finish(uint64_t reserved_n, uint64_t written) {
-@@ -448,6 +460,160 @@ public:
+@@ -448,6 +461,161 @@ public:
          return true;
      }
  
@@ -70,7 +102,7 @@ index d7ba601..6e82565 100644
 +    /// checks the physical free-space floor, including the temporary old/new overlap.
 +    bool put_streamed(const SavedConversation& meta, const std::vector<SessionKvSource>& kv,
 +                      const SessionFileIdentity& id, std::string& error, uint64_t* serial_out = nullptr,
-+                      const SessionWriteOptions& write_opts = {}) {
++                      const SessionWriteOptions& write_opts = {}, bool c2_history = false) {
 +        if (!meta.kv.empty()) { error = "streamed session metadata must not contain K/V arrays"; return false; }
 +        uint64_t need = (uint64_t) meta.bytes() + (uint64_t(1) << 20);
 +        for (const auto& layer : kv) {
@@ -84,12 +116,13 @@ index d7ba601..6e82565 100644
 +#ifdef STRATA_WITH_LOOP
 +            if (old.loop_key != meta.loop_key) return false;
 +#endif
-+            // Without a stable API session ID, an entry can be replaced only when its entire saved token
-+            // stream and image prefix are present at the start of the new snapshot. A divergence inside
-+            // the saved stream is a fork and keeps the old checkpoint.
++            // Text-only C2 can also prove continuation across an empty thinking pair.
++            // Other renderings and all image prefixes require exact token identity.
 +            const size_t n = old.live.ids.size();
 +            if (n == 0 || n > meta.live.ids.size() ||
-+                !std::equal(old.live.ids.begin(), old.live.ids.end(), meta.live.ids.begin()) ||
++                (!std::equal(old.live.ids.begin(), old.live.ids.end(), meta.live.ids.begin()) &&
++                 !(c2_history && old.live.imgs.empty() && meta.live.imgs.empty() &&
++                   c2_history_append(old.live.ids, meta.live.ids))) ||
 +                old.live.imgs.size() > meta.live.imgs.size()) return false;
 +            for (const auto& image : old.live.imgs) {
 +                if (image.start < 0 || image.start >= (int64_t)n) return false;
@@ -220,7 +253,7 @@ index d7ba601..6e82565 100644
      /// The entry and the prefix it gives `prompt`, by the RAM cache's rule (ConversationCache::best): its live state or a
      /// checkpoint, same pictures, same steering; ties prefer the newest.  Reach it by `serial` (find / take_serial).
      template <class Token>
-@@ -868,6 +1034,44 @@ private:
+@@ -868,6 +1036,44 @@ private:
              }
          }
          std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t != b.t ? a.t < b.t : a.e.serial < b.e.serial; });
@@ -478,12 +511,12 @@ index 0000000..43085b8
 +} // namespace ncx
 diff --git a/engine/src/nemochonk/ncx/ncx_save_policy.hpp b/engine/src/nemochonk/ncx/ncx_save_policy.hpp
 new file mode 100644
-index 0000000..62e1ce5
+index 0000000..b091eb4
 --- /dev/null
 +++ b/engine/src/nemochonk/ncx/ncx_save_policy.hpp
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +#pragma once
-+#include <algorithm>
++#include "../../../include/strata/core/c2_lineage.hpp"
 +#include <cstdlib>
 +#include <vector>
 +
@@ -506,13 +539,14 @@ index 0000000..62e1ce5
 +    }
 +    bool switching(const std::vector<int>& live, const std::vector<int>& next, bool same_images) const {
 +        return dirty && (!same_images || next.size() < live.size() ||
-+                         !std::equal(live.begin(), live.end(), next.begin()));
++                         (!std::equal(live.begin(), live.end(), next.begin()) &&
++                          !strata::core::c2_history_append(live, next)));
 +    }
 +    void committed() { dirty = 0; }
 +};
 +}
 diff --git a/engine/src/nemochonk/ncx/ncx_serve.inc b/engine/src/nemochonk/ncx/ncx_serve.inc
-index 2620755..0242c4f 100644
+index 2620755..2d949c9 100644
 --- a/engine/src/nemochonk/ncx/ncx_serve.inc
 +++ b/engine/src/nemochonk/ncx/ncx_serve.inc
 @@ -96,7 +96,7 @@ static void ncx_ckpt_save(Engine& e, NcxCkpt& c, const uint8_t* staged = nullptr
@@ -858,7 +892,7 @@ index 2620755..0242c4f 100644
          cks.push_back(std::move(c));
      };
  
-+    ncx::SavePolicy saves{ncx::bounded_setting("NCX_SAVE_TURNS", 5, 100)};
++    ncx::SavePolicy saves{ncx::bounded_setting("NCX_SAVE_TURNS", 6, 100)};
 +    const auto idle = std::chrono::seconds(ncx::bounded_setting("NCX_SAVE_IDLE_SEC", 60, 3600));
 +    auto persist_live = [&](const char* reason) -> bool {
 +        if (!disk_on || e.pos < disk_min_tokens || live.size() < (size_t)e.pos) return false;
@@ -932,7 +966,7 @@ index 2620755..0242c4f 100644
 +        std::string error;
 +        uint64_t serial = 0;
 +        const double t0 = now_s();
-+        const bool ok = disk_spill.put_streamed(meta, sources, disk_id, error, &serial, write_options);
++        const bool ok = disk_spill.put_streamed(meta, sources, disk_id, error, &serial, write_options, true);
 +        if (!ok) {
 +            std::fprintf(stderr, "[ncx] disk-conv: save skipped at %d tokens (%s); prior checkpoints kept\n", e.pos,
 +                         error.empty() ? "write failed" : error.c_str());

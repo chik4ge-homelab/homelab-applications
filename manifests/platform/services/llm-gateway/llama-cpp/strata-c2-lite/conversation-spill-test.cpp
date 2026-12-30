@@ -71,6 +71,16 @@ int main() {
     std::filesystem::remove_all(root, ec);
     const SessionFileIdentity id{0x1234, 0x5678};
     std::string error;
+    {
+        ConversationSpill tier;
+        check(tier.open(root / "tekken", 32u << 20, error, nullptr, &id), "open history test");
+        auto put = [&](std::initializer_list<int32_t> ids) {
+            return tier.put_streamed(meta_for(ids), source_for(64, 1), id, error, nullptr, {}, true);
+        };
+        check(put({1, 4, 34, 35, 500}), "first response");
+        check(put({1, 4, 501, 2, 3, 8, 4}) && tier.size() == 2, "different answer forks");
+        check(put({1, 4, 500, 2, 3, 9, 4}) && tier.size() == 2, "historical rendering replaces parent only");
+    }
     size_t adopted = 0;
     {   // MTP ring positions are snapshot state, while the window and model geometry remain fixed.
         std::filesystem::create_directories(root);

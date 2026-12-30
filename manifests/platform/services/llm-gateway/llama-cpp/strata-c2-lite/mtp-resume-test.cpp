@@ -13,6 +13,8 @@ static void test_save_policy() {
     assert(p.switching({1, 2}, {1, 3}, true));
     assert(p.switching({1, 2}, {1}, true));
     assert(p.switching({1, 2}, {1, 2, 3}, false));
+    assert(!p.switching({1, 4, 34, 35, 500}, {1, 4, 500, 2, 3, 9, 4}, true));
+    assert(p.switching({1, 4, 34, 35, 500}, {1, 4, 500, 501, 2, 3, 4}, true));
     assert(p.finish(true));
     assert(p.finish(true));  // failed commit retries
     p.committed();
