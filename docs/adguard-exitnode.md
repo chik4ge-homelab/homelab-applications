@@ -36,19 +36,20 @@ restarts and upgrades keep settings changed in the AdGuard UI. The PVC is
 ## Before the first sync
 
 Create a 1Password Login item in the `homelab` vault named `AdGuard Home Admin`
-with username `admin`, the chosen strong login password, and a concealed custom
-field named `password_hash` containing its bcrypt hash. The ExternalSecret reads
-that custom field. Keep both values in 1Password; do not put either in Git. The
-initial password hash is injected only while bootstrapping an empty PVC.
-On a trusted local machine, `htpasswd -B -C 12 -n admin` prompts for the
-password and prints a line in `username:hash` form; put only the hash portion in
-the custom field.
+with username `admin` and the chosen strong login password in its standard
+password field. The ExternalSecret reads that field into a Kubernetes Secret.
+On the first bootstrap of an empty PVC, the init container reads the Secret from
+a read-only file, passes it to `htpasswd` through stdin, and stores only the
+bcrypt cost-12 hash in the AdGuard configuration. The password is not passed as
+a command argument or environment variable, and it is not written to the PVC.
+Once the config exists, later starts do not read the Secret or replace
+credentials or settings changed in the UI.
 
-In the Tailscale Admin Console, inspect DNS settings before enabling the exit
-node. If any global nameserver has **Use with exit node** enabled, it overrides
-the exit node's local resolver and can bypass AdGuard. Do not change an existing
-global DNS setting as part of this rollout. The behavior must be resolved with
-the owner before claiming fail-closed DNS for clients.
+The user-provided Tailscale DNS screenshot and confirmation show Cloudflare is
+the only global nameserver and **Use with exit node** is off. The existing
+setting was left unchanged. If another global nameserver is added later with
+that option enabled, it can override the exit node's local resolver and bypass
+AdGuard; review this before adding one.
 
 ## Use on a client
 
@@ -115,7 +116,7 @@ Deployment after the probe. Do not stop CoreDNS or the cluster to run this test.
 
 ## Acceptance status
 
-Manifest and ACL changes are prepared on feature branches. End-to-end client,
-Android, outage, persistence-after-restart, and live Gateway checks remain
-post-deployment tests. Do not claim the DNS path is fail-closed until the
-tailnet's existing **Use with exit node** DNS settings have been reviewed.
+The Tailnet DNS pre-check was completed from the user-provided screenshot:
+Cloudflare is the only global nameserver and **Use with exit node** is off.
+End-to-end client, Android, outage, persistence-after-restart, and live Gateway
+checks remain post-deployment tests.

@@ -24,33 +24,33 @@ spec:
           - 9.9.9.9
       initContainers:
         - name: bootstrap-config
-          image: adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
+          image: httpd:2.4-alpine@sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
-            - -ec
-          args:
-            - |
-              mkdir -p /data/conf /data/work
-              if [ ! -s /data/conf/AdGuardHome.yaml ]; then
-                sed "s|__ADGUARD_ADMIN_PASSWORD_HASH__|${PASSWORD_HASH}|g" /bootstrap/AdGuardHome.yaml > /data/conf/AdGuardHome.yaml
-                chmod 0600 /data/conf/AdGuardHome.yaml
-                chown -R 65534:65534 /data
-              fi
-          env:
-            - name: PASSWORD_HASH
-              valueFrom:
-                secretKeyRef:
-                  name: adguard-home-admin
-                  key: password_hash
+            - /bootstrap/bootstrap.sh
           volumeMounts:
             - name: bootstrap-config
               mountPath: /bootstrap
               readOnly: true
             - name: adguard-home-data
               mountPath: /data
+            - name: admin-password
+              mountPath: /run/secrets/admin
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
             seccompProfile:
               type: RuntimeDefault
       containers:
@@ -117,3 +117,8 @@ spec:
         - name: adguard-home-data
           persistentVolumeClaim:
             claimName: adguard-home-data
+        - name: admin-password
+          secret:
+            secretName: adguard-home-admin
+            optional: true
+            defaultMode: 0400

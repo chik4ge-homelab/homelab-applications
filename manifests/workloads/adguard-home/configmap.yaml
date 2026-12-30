@@ -60,3 +60,49 @@ data:
       verbose: false
     dhcp:
       enabled: false
+  bootstrap.sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+
+    config_file=/data/conf/AdGuardHome.yaml
+    tmp_config=
+    cleanup() {
+      if [ -n "$tmp_config" ]; then
+        rm -f "$tmp_config"
+      fi
+    }
+    trap cleanup EXIT
+
+    if [ ! -s "$config_file" ]; then
+      if [ ! -s /run/secrets/admin/password ]; then
+        echo "AdGuard Home bootstrap: admin password Secret is missing or empty" >&2
+        exit 1
+      fi
+
+      # The password is read from the mounted Secret on stdin. Do not pass it
+      # as a command argument, environment variable, or log output.
+      hash_line=$(/usr/local/apache2/bin/htpasswd -n -i -B -C 12 admin < /run/secrets/admin/password)
+      case "$hash_line" in
+        'admin:$2y$12$'*|'admin:$2b$12$'*|'admin:$2a$12$'*) ;;
+        *)
+          echo "AdGuard Home bootstrap: htpasswd did not return a bcrypt cost-12 hash" >&2
+          exit 1
+          ;;
+      esac
+      password_hash=${hash_line#admin:}
+
+      mkdir -p /data/conf /data/work
+      chown -R 65534:65534 /data
+      tmp_config=$(mktemp /data/conf/AdGuardHome.yaml.XXXXXX)
+      sed "s|__ADGUARD_ADMIN_PASSWORD_HASH__|${password_hash}|g" \
+        /bootstrap/AdGuardHome.yaml > "$tmp_config"
+      if grep -q '__ADGUARD_ADMIN_PASSWORD_HASH__' "$tmp_config"; then
+        echo "AdGuard Home bootstrap: password hash placeholder was not replaced" >&2
+        exit 1
+      fi
+      chmod 0600 "$tmp_config"
+      chown 65534:65534 "$tmp_config"
+      mv "$tmp_config" "$config_file"
+      tmp_config=
+    fi
