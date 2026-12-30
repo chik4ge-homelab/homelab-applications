@@ -134,9 +134,10 @@ def run_case(mode, label, content, image_count=0, max_tokens=16):
     error = None
     result = {}
     try:
+        messages = content if isinstance(content, list) else [{"role": "user", "content": content}]
         status, result = http_json("/v1/chat/completions", {
             "model": "c2-lite",
-            "messages": [{"role": "user", "content": content}],
+            "messages": messages,
             "max_tokens": max_tokens,
             "temperature": 0
         }, timeout=900)
@@ -260,16 +261,29 @@ def main():
     long_text = "Synthetic sequence " + " ".join("v" + str(i % 997) for i in range(6000)) + ". Return 64 integer tokens separated by spaces."
     image_text = "Count the visible checker tiles and reply with one integer."
     try:
-        for mode in ("cpu", "demand"):
+        for mode in ("demand",):
             proc, root = start_mode(mode)
             try:
                 run_case(mode, "text_long_decode", long_text, 0, 64)
-                for size, data_uri in ((768, img768), (1540, img1540)):
+                for size, data_uri in ((768, img768),):
+                    payload = image_content(image_text, [data_uri])
+                    first = run_case(mode, f"image_{size}_cold", payload, 1, 16)
+                    time.sleep(65)
+                    run_case(mode, f"image_{size}_warm", payload, 1, 16)
+                    run_case(mode, f"image_{size}_pair", image_content(image_text, [data_uri, data_uri]), 2, 16)
+                    assistant = ((first.get("choices") or [{}])[0].get("message") or {}).get("content") or "One."
+                    run_case(mode, f"image_{size}_continuation", [
+                        {"role": "user", "content": payload},
+                        {"role": "assistant", "content": assistant},
+                        {"role": "user", "content": "For the same synthetic image, name one visible color. Reply with one word."}
+                    ], 1, 16)
+                for size, data_uri in ((1540, img1540),):
                     payload = image_content(image_text, [data_uri])
                     run_case(mode, f"image_{size}_cold", payload, 1, 16)
                     time.sleep(65)
                     run_case(mode, f"image_{size}_warm", payload, 1, 16)
                     run_case(mode, f"image_{size}_pair", image_content(image_text, [data_uri, data_uri]), 2, 16)
+                run_case(mode, "text_long_after_vision", long_text, 0, 64)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

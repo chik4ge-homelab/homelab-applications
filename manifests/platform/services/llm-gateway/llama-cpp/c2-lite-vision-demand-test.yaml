@@ -1,0 +1,101 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c2-lite-vision-demand-test
+  labels:
+    app.kubernetes.io/name: c2-lite-vision-demand-test
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 5400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: c2-lite-vision-demand-test
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 60
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-w-edelweiss
+      runtimeClassName: nvidia
+      imagePullSecrets:
+        - name: strata-ghcr-pull
+      tolerations:
+        - key: chik4ge.me/gpu
+          operator: Equal
+          value: "true"
+          effect: PreferNoSchedule
+      containers:
+        - name: runner
+          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1514cea5f6aa516e1f4e0cacb537b7b439baae39b315439d85518c54cd5b9002
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/strata/terminal/python/bin/python3
+          args:
+            - -X
+            - utf8
+            - -I
+            - -B
+            - /opt/c2-lite-test/runner.py
+          env:
+            - name: NCXV_THREADS
+              value: "4"
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-gateway-api-key
+                  key: api-key
+            - name: STRATA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-gateway-api-key
+                  key: api-key
+          resources:
+            requests:
+              cpu: "2"
+              memory: 32Gi
+              ephemeral-storage: 2Gi
+              nvidia.com/gpu: "1"
+            limits:
+              memory: 32Gi
+              ephemeral-storage: 8Gi
+              nvidia.com/gpu: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: qwen-data
+              mountPath: /data
+              readOnly: true
+            - name: c2-lite-run
+              mountPath: /etc/c2-lite-source
+              readOnly: true
+            - name: test-runner
+              mountPath: /opt/c2-lite-test
+              readOnly: true
+            - name: scratch
+              mountPath: /tmp/c2-lite-vision-demand-test
+      volumes:
+        - name: qwen-data
+          persistentVolumeClaim:
+            claimName: qwen4-strata-online-cache
+            readOnly: true
+        - name: c2-lite-run
+          configMap:
+            name: c2-lite-run-config
+            items:
+              - key: run.json
+                path: run.json
+        - name: test-runner
+          configMap:
+            name: c2-lite-vision-test-runner
+            items:
+              - key: runner.py
+                path: runner.py
+        - name: scratch
+          emptyDir:
+            sizeLimit: 8Gi
