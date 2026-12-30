@@ -127,6 +127,18 @@ def encode_times(log_path):
         pass
     return found[-12:]
 
+def engine_error_codes(log_path):
+    found = []
+    try:
+        with open(log_path, "r", errors="ignore") as f:
+            for line in f:
+                m = re.search(r"ERROR:\s*([A-Za-z_]+)\s+(\d+)\s+result=(\d+)", line)
+                if m:
+                    found.append(":".join(m.groups()))
+    except OSError:
+        pass
+    return found[-4:]
+
 def run_case(mode, label, content, image_count=0, max_tokens=16):
     before = gpu_begin(label)
     t0 = time.monotonic()
@@ -165,7 +177,8 @@ def run_case(mode, label, content, image_count=0, max_tokens=16):
         "gpu_used_before_mib": before.get("used_mib"),
         "gpu_used_after_mib": after.get("used_mib"),
         "gpu_peak_mib": peak,
-        "vision_encode_ms": encode_times(log_path)
+        "vision_encode_ms": encode_times(log_path),
+        "engine_error_codes": engine_error_codes(log_path)
     }
     emit(**rec)
     if error or status >= 500:
@@ -264,7 +277,6 @@ def main():
         for mode in ("demand",):
             proc, root = start_mode(mode)
             try:
-                run_case(mode, "text_long_decode", long_text, 0, 64)
                 for size, data_uri in ((768, img768),):
                     payload = image_content(image_text, [data_uri])
                     first = run_case(mode, f"image_{size}_cold", payload, 1, 16)
@@ -277,13 +289,13 @@ def main():
                         {"role": "assistant", "content": assistant},
                         {"role": "user", "content": "For the same synthetic image, name one visible color. Reply with one word."}
                     ], 1, 16)
+                run_case(mode, "text_long_after_vision", long_text, 0, 64)
                 for size, data_uri in ((1540, img1540),):
                     payload = image_content(image_text, [data_uri])
                     run_case(mode, f"image_{size}_cold", payload, 1, 16)
                     time.sleep(65)
                     run_case(mode, f"image_{size}_warm", payload, 1, 16)
                     run_case(mode, f"image_{size}_pair", image_content(image_text, [data_uri, data_uri]), 2, 16)
-                run_case(mode, "text_long_after_vision", long_text, 0, 64)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

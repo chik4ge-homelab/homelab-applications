@@ -1,16 +1,16 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: c2-lite-vision-demand-test
+  name: c2-lite-vision-demand-test-768
   labels:
-    app.kubernetes.io/name: c2-lite-vision-demand-test
+    app.kubernetes.io/name: c2-lite-vision-demand-test-768
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 5400
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: c2-lite-vision-demand-test
+        app.kubernetes.io/name: c2-lite-vision-demand-test-768
     spec:
       restartPolicy: Never
       terminationGracePeriodSeconds: 60
@@ -78,7 +78,7 @@ spec:
               mountPath: /opt/c2-lite-test
               readOnly: true
             - name: scratch
-              mountPath: /tmp/c2-lite-vision-demand-test
+              mountPath: /tmp/c2-lite-vision-demand-test-768
       volumes:
         - name: qwen-data
           persistentVolumeClaim:
