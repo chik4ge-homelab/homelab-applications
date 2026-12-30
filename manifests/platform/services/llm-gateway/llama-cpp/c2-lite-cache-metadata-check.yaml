@@ -1,16 +1,17 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: c2-lite-cache-metadata
+  name: c2-lite-cache-metadata-check
   labels:
-    app.kubernetes.io/name: c2-lite-cache-metadata
+    app.kubernetes.io/name: c2-lite-cache-metadata-check
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: c2-lite-cache-metadata
+        app.kubernetes.io/name: c2-lite-cache-metadata-check
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -28,9 +29,14 @@ spec:
             - -c
             - |
               import json, os, stat
-              root = "/c2-local-cache"
-              cpu = os.path.join(root, "conversation-cache")
-              demand = os.path.join(root, "demand", "conversation-cache")
+              pvc = "/c2-pvc"
+              data = "/data"
+              paths = {
+                  "cpu": os.path.join(pvc, "llm-gateway/c2-lite-spill/conversation-cache"),
+                  "demand": os.path.join(pvc, "llm-gateway/c2-lite-demand-spill/conversation-cache"),
+                  "seed_temp": os.path.join(pvc, "llm-gateway/c2-lite-spill/.conversation-cache.importing"),
+                  "seed_source": os.path.join(data, "Strata-data/models/c2-lite/conversation-cache")
+              }
               def meta(path):
                   count = total = 0
                   if os.path.isdir(path):
@@ -38,26 +44,19 @@ spec:
                           for name in files:
                               full = os.path.join(base, name)
                               try:
-                                  mode = os.stat(full, follow_symlinks=False).st_mode
-                                  if stat.S_ISREG(mode):
+                                  st = os.stat(full, follow_symlinks=False)
+                                  if stat.S_ISREG(st.st_mode):
                                       count += 1
-                                      total += os.stat(full, follow_symlinks=False).st_size
+                                      total += st.st_size
                               except OSError:
                                   pass
-                  return count, total
-              fs = os.statvfs(root)
-              cf, cb = meta(cpu)
-              df, db = meta(demand)
-              print(json.dumps({
-                  "pvc_total_bytes": fs.f_blocks * fs.f_frsize,
-                  "pvc_free_bytes": fs.f_bavail * fs.f_frsize,
-                  "cpu_files": cf,
-                  "cpu_logical_bytes": cb,
-                  "demand_exists": os.path.exists(demand),
-                  "demand_files": df,
-                  "demand_logical_bytes": db,
-                  "read_only_mount": bool(fs.f_flag & getattr(os, "ST_RDONLY", 1))
-              }, sort_keys=True, separators=(",", ":")))
+                  return {"exists": os.path.exists(path), "files": count, "logical_bytes": total}
+              fs = os.statvfs(pvc)
+              result = {name: meta(path) for name, path in paths.items()}
+              result.update({"pvc_total_bytes": fs.f_blocks * fs.f_frsize,
+                             "pvc_free_bytes": fs.f_bavail * fs.f_frsize,
+                             "pvc_read_only": bool(fs.f_flag & getattr(os, "ST_RDONLY", 1))})
+              print(json.dumps(result, sort_keys=True, separators=(",", ":")))
           resources:
             requests:
               cpu: 100m
@@ -70,15 +69,21 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              drop:
-                - ALL
+              drop: [ALL]
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:
+            - name: qwen-data
+              mountPath: /data
+              readOnly: true
             - name: c2-local-spill-cache
-              mountPath: /c2-local-cache
+              mountPath: /c2-pvc
               readOnly: true
       volumes:
+        - name: qwen-data
+          persistentVolumeClaim:
+            claimName: qwen4-strata-online-cache
+            readOnly: true
         - name: c2-local-spill-cache
           persistentVolumeClaim:
             claimName: c2-lite-local-cache
