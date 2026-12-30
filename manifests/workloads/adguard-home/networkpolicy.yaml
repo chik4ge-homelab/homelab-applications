@@ -1,0 +1,63 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: adguard-home
+  labels:
+    app.kubernetes.io/name: adguard-home
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: adguard-home
+  ingress:
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8:io.kubernetes.pod.namespace: envoy-gateway
+            k8:app.kubernetes.io/name: envoy
+            k8:gateway.envoyproxy.io/owning-gateway-name: envoy-gateway-internal
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8:io.kubernetes.pod.namespace: tailscale
+            k8:tailscale.com/parent-resource: exit-adblock
+            k8:tailscale.com/parent-resource-type: connector
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8:io.kubernetes.pod.namespace: alloy
+            k8:app.kubernetes.io/name: alloy
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+  egress:
+    - toCIDR:
+        - 1.1.1.1/32
+        - 9.9.9.9/32
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

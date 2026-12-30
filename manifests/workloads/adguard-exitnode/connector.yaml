@@ -1,0 +1,12 @@
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: exit-adblock
+  namespace: tailscale
+spec:
+  hostname: exit-adblock
+  replicas: 1
+  exitNode: true
+  tags:
+    - tag:exit-adblock
+  proxyClass: exit-adblock

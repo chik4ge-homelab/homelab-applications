@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adguard-home
+  labels:
+    app.kubernetes.io/name: adguard-home
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: adguard-home
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: adguard-home
+    spec:
+      automountServiceAccountToken: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+          - 1.1.1.1
+          - 9.9.9.9
+      initContainers:
+        - name: bootstrap-config
+          image: adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              mkdir -p /data/conf /data/work
+              if [ ! -s /data/conf/AdGuardHome.yaml ]; then
+                sed "s|__ADGUARD_ADMIN_PASSWORD_HASH__|${PASSWORD_HASH}|g" /bootstrap/AdGuardHome.yaml > /data/conf/AdGuardHome.yaml
+                chmod 0600 /data/conf/AdGuardHome.yaml
+                chown -R 65534:65534 /data
+              fi
+          env:
+            - name: PASSWORD_HASH
+              valueFrom:
+                secretKeyRef:
+                  name: adguard-home-admin
+                  key: password_hash
+          volumeMounts:
+            - name: bootstrap-config
+              mountPath: /bootstrap
+              readOnly: true
+            - name: adguard-home-data
+              mountPath: /data
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+      containers:
+        - name: adguard-home
+          image: adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opt/adguardhome/AdGuardHome
+            - -c
+            - /var/lib/adguardhome/conf/AdGuardHome.yaml
+            - -w
+            - /var/lib/adguardhome/work
+            - --no-check-update
+          ports:
+            - name: dns-tcp
+              containerPort: 53
+              protocol: TCP
+            - name: dns-udp
+              containerPort: 53
+              protocol: UDP
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_BIND_SERVICE
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: adguard-home-data
+              mountPath: /var/lib/adguardhome
+      volumes:
+        - name: bootstrap-config
+          configMap:
+            name: adguard-home-bootstrap
+        - name: adguard-home-data
+          persistentVolumeClaim:
+            claimName: adguard-home-data
