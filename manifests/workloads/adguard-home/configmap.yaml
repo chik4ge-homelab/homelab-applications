@@ -36,6 +36,11 @@ data:
       filtering_enabled: true
       blocking_mode: nxdomain
       filters_update_interval: 24
+      rewrites_enabled: true
+      rewrites:
+        - domain: kubernetes.default.svc
+          answer: 10.96.0.1
+          enabled: true
     filters:
       - enabled: true
         url: https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
@@ -106,3 +111,91 @@ data:
       mv "$tmp_config" "$config_file"
       tmp_config=
     fi
+  ensure-kubernetes-rewrite.yq: |
+    select(
+      ((.filtering | type) == "!!map")
+      or error("AdGuard bootstrap: filtering config is not a map; refusing DNS rewrite migration")
+    )
+    | select(
+        (.filtering.rewrites == null)
+        or ((.filtering.rewrites | type) == "!!seq")
+        or error("AdGuard bootstrap: filtering.rewrites is not a sequence; refusing DNS rewrite migration")
+      )
+    | select(
+        (.filtering.rewrites_enabled == null)
+        or ((.filtering.rewrites_enabled | type) == "!!bool")
+        or error("AdGuard bootstrap: filtering.rewrites_enabled is malformed; refusing DNS rewrite migration")
+      )
+    | select(
+        (.filtering.rewrites_enabled != false)
+        or error("AdGuard bootstrap: DNS rewrites are disabled; refusing to change existing UI settings")
+      )
+    | (.filtering.rewrites // []) as $rewrites
+    | [
+        $rewrites[]
+        | select(((.domain // "") | downcase | sub("\\.$"; "")) == "kubernetes.default.svc")
+      ] as $exact
+    | [
+        $rewrites[]
+        | select(((.domain // "") | downcase | sub("\\.$"; "") | test("^\\*(\\.default)?\\.svc$")))
+      ] as $wildcards
+    | select(
+        ($wildcards | length) == 0
+        or error("AdGuard bootstrap: a wildcard DNS rewrite matches kubernetes.default.svc; refusing conflict")
+      )
+    | select(
+        ($exact | length) == 0
+        or (
+          ($exact | length) == 1
+          and $exact[0].answer == "10.96.0.1"
+          and $exact[0].enabled == true
+        )
+        or error("AdGuard bootstrap: kubernetes.default.svc already has a conflicting DNS rewrite; refusing to overwrite it")
+      )
+    | .filtering.rewrites = (
+        $rewrites + (
+          [{"domain":"kubernetes.default.svc","answer":"10.96.0.1","enabled":true}]
+          | select(($exact | length) == 0)
+          // []
+        )
+      )
+  ensure-kubernetes-rewrite.sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+
+    data_dir=${1:-/var/lib/adguardhome}
+    bootstrap_dir=${2:-/bootstrap}
+    config_file="$data_dir/conf/AdGuardHome.yaml"
+    marker="$data_dir/.kubernetes-default-rewrite-v1.done"
+    tmp_config=
+    cleanup() {
+      if [ -n "$tmp_config" ]; then
+        rm -f "$tmp_config"
+      fi
+    }
+    trap cleanup EXIT HUP INT TERM
+
+    if [ -e "$marker" ]; then
+      if [ ! -s "$config_file" ]; then
+        echo "AdGuard bootstrap: migration marker exists but config is missing or empty" >&2
+        exit 1
+      fi
+      exit 0
+    fi
+
+    if [ ! -s "$config_file" ]; then
+      echo "AdGuard bootstrap: config is missing or empty; refusing DNS rewrite migration" >&2
+      exit 1
+    fi
+
+    tmp_config=$(mktemp "$config_file.migrate.XXXXXX")
+    if ! yq eval --from-file "$bootstrap_dir/ensure-kubernetes-rewrite.yq" "$config_file" > "$tmp_config"; then
+      echo "AdGuard bootstrap: DNS rewrite migration failed; existing config was not replaced" >&2
+      exit 1
+    fi
+    chmod 0600 "$tmp_config"
+    mv "$tmp_config" "$config_file"
+    tmp_config=
+    touch "$marker"
+    chmod 0600 "$marker"

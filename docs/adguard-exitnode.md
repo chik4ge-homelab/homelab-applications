@@ -29,11 +29,30 @@ be publicly resolvable to that Tailscale address. The address and route are
 reachable only from the tailnet; the dashboard is not published through a
 public Gateway or tunnel.
 
-The Connector's Pod DNS uses only `10.96.0.53`. `TS_ACCEPT_DNS=false` keeps
-Tailscale from replacing that Pod resolver with Quad100. AdGuard's own Pod uses
-only the explicit bootstrap IP resolvers `1.1.1.1` and `9.9.9.9`; its DoH
-upstreams are Cloudflare and Quad9. It has no fallback resolver. CoreDNS and
-tailnet-wide DNS settings are not changed.
+The Connector's Pod DNS uses only `10.96.0.53`. The Operator's versioned
+Connector config sets `AcceptDNS=false`, so Tailscale does not replace that Pod
+resolver with Quad100. AdGuard's own Pod uses only the explicit bootstrap IP
+resolvers `1.1.1.1` and `9.9.9.9`; its DoH upstreams are Cloudflare and Quad9.
+It has no fallback resolver. CoreDNS and tailnet-wide DNS settings are not
+changed.
+
+AdGuard has one exact rewrite, `kubernetes.default.svc` to the Kubernetes API
+Service IP `10.96.0.1`. The [Tailscale v1.106.6 Kubernetes client](https://github.com/tailscale/tailscale/blob/v1.106.6/kube/kubeclient/client.go)
+uses the fixed URL `https://kubernetes.default.svc`; its `SetURL` method is
+test-only. The [ProxyClass API](https://github.com/tailscale/tailscale/blob/v1.106.6/k8s-operator/apis/v1alpha1/types_proxyclass.go)
+supports Pod DNS policy and config, but not `hostAliases`. The rewrite uses
+AdGuard Home's [v1.0.3 filtering config](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.3/internal/filtering/filtering.go)
+and keeps API bootstrap resolution on the Connector's existing AdGuard-only
+DNS path without changing CoreDNS or adding a DNS fallback.
+
+New PVCs get the rewrite in the bootstrap config. On an existing PVC, a
+dedicated init container applies it once using a temporary file and atomic
+rename. It preserves other settings and records a PVC marker so later Pod
+starts do not overwrite UI changes. If the rewrite list is malformed, DNS
+rewrites are explicitly disabled, or an exact/wildcard rewrite conflicts, the
+init container fails before replacing the existing config. Review the
+`ensure-kubernetes-rewrite` init log and resolve the conflict on the PVC before
+retrying.
 
 The initial config is copied to the PVC only when
 `/var/lib/adguardhome/conf/AdGuardHome.yaml` does not exist. Subsequent pod
@@ -90,6 +109,8 @@ rotated file, which gives an effective window of about seven days.
 
 Before announcing success, test from a client that has selected `exit-adblock`:
 
+- The Connector resolves `kubernetes.default.svc` to `10.96.0.1` through
+  AdGuard and its Tailscale peer is online.
 - A normal uncached public name resolves and ordinary HTTPS traffic works.
 - The blocked test domain returns `NXDOMAIN` and appears in the AdGuard log.
 - A tailnet MagicDNS name still resolves.
@@ -112,6 +133,10 @@ Deployment after the probe. Do not stop CoreDNS or the cluster to run this test.
 - If DNS probes fail while the Pod is ready, inspect AdGuard logs and the
   Connector Pod. The Connector has no DNS fallback, so its DNS can fail while
   AdGuard is unavailable.
+- If the Connector reports `lookup kubernetes.default.svc`, inspect the
+  `ensure-kubernetes-rewrite` init status and confirm the exact AdGuard rewrite
+  returns `10.96.0.1`. A conflicting existing rewrite intentionally blocks the
+  migration rather than being overwritten.
 - If a client gets a TCP timeout for the dashboard, confirm the client is
   connected to Tailscale: `adguard.chik4ge.me` points to the internal Gateway's
   Tailscale IP. The HTTPRoute and its backend Cilium policy are separate checks
