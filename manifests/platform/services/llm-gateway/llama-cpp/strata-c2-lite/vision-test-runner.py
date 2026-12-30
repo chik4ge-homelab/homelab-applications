@@ -144,6 +144,7 @@ def run_case(mode, label, content, image_count=0, max_tokens=16):
     t0 = time.monotonic()
     status = 0
     error = None
+    api_error_category = None
     result = {}
     try:
         messages = content if isinstance(content, list) else [{"role": "user", "content": content}]
@@ -156,6 +157,19 @@ def run_case(mode, label, content, image_count=0, max_tokens=16):
     except urllib.error.HTTPError as exc:
         status = int(exc.code)
         error = type(exc).__name__
+        try:
+            raw_error = exc.read().decode("utf-8", "ignore").lower()
+            for category, markers in {
+                "out_of_memory": ("out of memory", "memory allocation"),
+                "cuda_error": ("cuda", "cublas"),
+                "vision_error": ("vision", "image encoder"),
+                "invalid_request": ("invalid", "bad request")
+            }.items():
+                if any(marker in raw_error for marker in markers):
+                    api_error_category = category
+                    break
+        except Exception:
+            pass
     except Exception as exc:
         error = type(exc).__name__
     elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
@@ -169,6 +183,7 @@ def run_case(mode, label, content, image_count=0, max_tokens=16):
     rec = {
         "mode": mode, "case": label, "image_count": image_count,
         "status": status, "error": error, "elapsed_ms": elapsed_ms,
+        "api_error_category": api_error_category,
         "prompt_tokens": usage.get("prompt_tokens", metrics.get("prompt_tokens")),
         "output_tokens": out_tokens,
         "reused_tokens": metrics.get("reused", metrics.get("reused_tokens")),
