@@ -54,7 +54,7 @@ spec:
             seccompProfile:
               type: RuntimeDefault
         - name: ensure-kubernetes-rewrite
-          image: mikefarah/yq:4.47.2@sha256:76def1f56f456ecc1c3173ea275218ee17139bc2018c5a07887b15afd88ec03e
+          image: mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
