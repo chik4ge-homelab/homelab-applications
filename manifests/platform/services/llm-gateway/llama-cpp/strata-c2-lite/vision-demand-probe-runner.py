@@ -138,44 +138,58 @@ def main():
         cwd=config.get("cwd", "/opt/strata/nemochonk"), env=env,
         stdout=server_log, stderr=subprocess.STDOUT,
     )
-    result = {"mode": "demand", "case": "synthetic_768_one_image", "image_count": 1}
+    results = []
     try:
         start = time.monotonic()
         wait_ready(proc)
         ready_s = round(time.monotonic() - start, 2)
-        before = gpu_read()
         payload = base64.b64encode(png(768)).decode("ascii")
-        request = {
-            "model": "c2-lite",
-            "messages": [{"role": "user", "content": [
-                {"type": "text", "text": "Describe the geometric color pattern in this synthetic image."},
+        cases = [
+            ("image_default_reasoning_16", [
+                {"type": "text", "text": "Count the visible checker tiles and reply with one integer."},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + payload}},
-            ]}],
-            "max_tokens": 2,
-            "temperature": 0,
-            "reasoning_effort": "none",
-        }
-        t0 = time.monotonic()
-        peak = before[0] if before else None
-        status, body, message = 0, {}, None
-        try:
-            status, body = http_json("/v1/chat/completions", request, timeout=900)
-        except urllib.error.HTTPError as exc:
-            status = int(exc.code)
-            message = error_message(exc)
-        elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
-        after = gpu_read()
-        usage = body.get("usage", {}) if isinstance(body, dict) else {}
-        metrics = {}
-        try:
-            _, metrics_obj = http_json("/metrics", timeout=5)
-            rows = metrics_obj.get("requests") or []
-            row = rows[0] if rows and isinstance(rows[0], dict) else {}
-            for key in ("prompt_tokens", "output_tokens", "prompt_ms", "decode_ms", "reused"):
-                if isinstance(row.get(key), (int, float)):
-                    metrics[key] = row[key]
-        except Exception:
-            pass
+            ], 1),
+            ("text_default_reasoning_16", "Count the visible checker tiles and reply with one integer.", 0),
+        ]
+        for label, content, image_count in cases:
+            request = {"model": "c2-lite", "messages": [{"role": "user", "content": content}],
+                       "max_tokens": 16, "temperature": 0}
+            before = gpu_read()
+            t0 = time.monotonic()
+            status, body, message = 0, {}, None
+            try:
+                status, body = http_json("/v1/chat/completions", request, timeout=900)
+            except urllib.error.HTTPError as exc:
+                status = int(exc.code)
+                message = error_message(exc)
+            elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
+            after = gpu_read()
+            usage = body.get("usage", {}) if isinstance(body, dict) else {}
+            metrics = {}
+            try:
+                _, metrics_obj = http_json("/metrics", timeout=5)
+                rows = metrics_obj.get("requests") or []
+                row = rows[0] if rows and isinstance(rows[0], dict) else {}
+                for key in ("prompt_tokens", "output_tokens", "prompt_ms", "decode_ms", "reused"):
+                    if isinstance(row.get(key), (int, float)):
+                        metrics[key] = row[key]
+            except Exception:
+                pass
+            results.append({
+                "case": label,
+                "image_count": image_count,
+                "status": status,
+                "http_elapsed_ms": elapsed_ms,
+                "startup_ready_s": ready_s if not results else None,
+                "error": message,
+                "prompt_tokens": usage.get("prompt_tokens", metrics.get("prompt_tokens")),
+                "output_tokens": usage.get("completion_tokens", metrics.get("output_tokens")),
+                "prompt_ms": metrics.get("prompt_ms"),
+                "decode_ms": metrics.get("decode_ms"),
+                "reused_tokens": metrics.get("reused"),
+                "gpu_before_mib": before[0] if before else None,
+                "gpu_after_mib": after[0] if after else None,
+            })
         log_lines = []
         try:
             pattern = re.compile(r"^\[ncx\] picture \d+x\d+: \d+ tokens in [0-9.]+ s \([0-9.]+ in the reader\)$")
@@ -184,25 +198,10 @@ def main():
                     log_lines.append(line.strip())
         except OSError:
             pass
-        result.update({
-            "status": status,
-            "http_elapsed_ms": elapsed_ms,
-            "startup_ready_s": ready_s,
-            "error": message,
-            "prompt_tokens": usage.get("prompt_tokens", metrics.get("prompt_tokens")),
-            "output_tokens": usage.get("completion_tokens", metrics.get("output_tokens")),
-            "prompt_ms": metrics.get("prompt_ms"),
-            "decode_ms": metrics.get("decode_ms"),
-            "reused_tokens": metrics.get("reused"),
-            "gpu_before_mib": before[0] if before else None,
-            "gpu_after_mib": after[0] if after else None,
-            "native_picture_lines": log_lines,
-        })
-        emit(**result)
+        emit(mode="demand", results=results, native_picture_lines=log_lines)
         return 0
     except Exception as exc:
-        result.update({"phase": "runner", "error": type(exc).__name__, "detail": str(exc)[:200]})
-        emit(**result)
+        emit(mode="demand", phase="runner", error=type(exc).__name__, detail=str(exc)[:200])
         return 2
     finally:
         if proc.poll() is None:
