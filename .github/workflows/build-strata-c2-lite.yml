@@ -16,6 +16,7 @@ on:
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.c2-lite
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.server-overlay
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/nemochonk-extra-brace.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/conversation-spill-test.cpp
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/mtp-resume-test.cpp
@@ -67,6 +68,16 @@ jobs:
           grep -q 'STRATA_BUILD_NEMOCHONK=\$BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
           grep -q 'BUILD_NEMOCHONK' .strata-c2-lite-src/tools/docker/Dockerfile.src
 
+      - name: Apply NemoChonk extra-brace tool-call repair
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/nemochonk-extra-brace.patch
+          expected=$(sed -n 's/^server_overlay_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
+          echo "$expected  $patch" | sha256sum -c -
+          git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
+          git -C .strata-c2-lite-src diff --check
+
       - name: Test cgroup memory accounting
         shell: bash
         run: |
@@ -105,7 +116,11 @@ jobs:
           python3 -m venv /tmp/strata-test-venv
           /tmp/strata-test-venv/bin/pip install -r .strata-c2-lite-src/terminal/requirements.txt
           cd .strata-c2-lite-src/terminal
-          /tmp/strata-test-venv/bin/python -m unittest serve.test_prometheus serve.test_ncx_disk_cache_metrics
+          /tmp/strata-test-venv/bin/python -m unittest \
+            serve.test_prometheus \
+            serve.test_ncx_disk_cache_metrics \
+            serve.test_nemochonk_dialect \
+            serve.test_nemochonk_serve_e2e
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
