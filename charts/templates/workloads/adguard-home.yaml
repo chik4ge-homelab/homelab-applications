@@ -16,6 +16,9 @@ spec:
     server: {{ .Values.spec.destination.server }}
     namespace: adguard-home
   syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
     managedNamespaceMetadata:

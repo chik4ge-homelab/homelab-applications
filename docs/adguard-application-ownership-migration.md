@@ -11,22 +11,16 @@ Gateway, or monitoring during this migration.
 
 ## Current state and Argo CD behavior
 
-The app-of-apps chart currently renders two children:
+The app-of-apps chart now renders one AdGuard child Application:
 
-| Application | Source | Destination namespace | Managed resources |
+| Application | Sources | Destination namespace | Managed resources |
 | --- | --- | --- | --- |
-| `adguard-home` | `manifests/workloads/adguard-home` | `adguard-home` | AdGuard workload and network resources |
-| `adguard-exitnode` | `manifests/workloads/adguard-exitnode` | `tailscale` | `Connector/exit-adblock`, `ProxyClass/exit-adblock` |
+| `adguard-home` | `manifests/workloads/adguard-home`, `manifests/workloads/adguard-exitnode` | `adguard-home` | AdGuard workload and network resources, `Connector/exit-adblock`, `ProxyClass/exit-adblock` |
 
-The live Connector and ProxyClass currently carry tracking IDs for
-`adguard-exitnode`. The repository pins the Argo CD Helm chart to `10.21.1`,
-whose chart metadata pins Argo CD `v3.6.7`. The repository does not set
-`application.resourceTrackingMethod`; the v3.6.7 default is `annotation`.
-These repository facts do not replace a live check. Before the ownership handoff,
-Dot must read the running Argo CD version and `argocd-cm` setting. If the live
-tracking mode is `annotation+label`, allow the informational instance label to
-change with the tracking annotation. Stop if the live method is `label` or if
-the live behavior differs from the plan below.
+Dot confirmed the running Argo CD version is `v3.6.7`. The repository pins the
+Argo CD Helm chart to `10.21.1` and does not set
+`application.resourceTrackingMethod`. The Connector and ProxyClass tracking
+IDs were verified to point to `adguard-home` after Stage 4.
 
 The migration relies on two Argo CD behaviors documented for v3.6.7:
 
@@ -42,6 +36,14 @@ Official documentation:
 * [Resource tracking](https://github.com/argoproj/argo-cd/blob/v3.6.7/docs/user-guide/resource_tracking.md)
 * [Application deletion and finalizers](https://github.com/argoproj/argo-cd/blob/v3.6.7/docs/user-guide/app_deletion.md)
 * [Pruning with confirmation](https://github.com/argoproj/argo-cd/blob/v3.6.7/docs/user-guide/sync-options.md#resource-pruning-with-confirmation)
+
+## Completed migration stages
+
+* [Stage 1 / PR #817](https://github.com/chik4ge-homelab/homelab-applications/pull/817) disabled automated sync on the old exit-node Application and added its prune confirmation guard.
+* [Stage 2 / PR #818](https://github.com/chik4ge-homelab/homelab-applications/pull/818) removed that child Application from the parent. After checking that the old Application and Tailscale resources had no finalizers or owner references, the Application-only prune was approved.
+* [Stage 3 / PR #819](https://github.com/chik4ge-homelab/homelab-applications/pull/819) paused automated sync on `adguard-home`.
+* [Stage 4 / PR #820](https://github.com/chik4ge-homelab/homelab-applications/pull/820) added the existing exit-node path as the second source. Dot verified all 9 resources Synced/Healthy, Connector and ProxyClass tracking under `adguard-home`, unchanged UIDs/spec hashes for the five watched resources, preserved peer IP `100.86.60.48`, PVC and Service IP, and no Pod restarts. DNS allow/block checks, HTTPS `302` with zero TLS errors, and both probes passed.
+* Stage 5 is this PR: restore automated pruning and self-heal on `adguard-home` after the successful manual ownership sync.
 
 ## Staged procedure
 
@@ -143,10 +145,9 @@ handoff is complete.
   separate staged rollback from the observed live state. Do not resolve it by
   deleting or recreating the Connector, ProxyClass, PVC, or Service.
 
-## Verification that this preparation PR is limited
+## Verification that the Stage 5 PR is limited
 
-This Stage 1 PR does not change either Application source path, either
-destination, any workload manifest, or the number of rendered child
-Applications. It changes only the old child's reconciliation controls and
-adds this migration procedure. No cluster command or live mutation is part of
-Stage 1.
+The Stage 5 PR restores only `adguard-home` automated sync with `prune: true`
+and `selfHeal: true`, and records the completed stages above. It does not
+change either source path, destination, or workload manifest. No live cluster
+command or mutation is part of this PR.
