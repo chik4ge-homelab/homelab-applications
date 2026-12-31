@@ -3,6 +3,10 @@ kind: Application
 metadata:
   name: adguard-exitnode
   namespace: argocd
+  annotations:
+    # Keep the parent app-of-apps from deleting this child Application without
+    # an explicit prune confirmation during the ownership handoff.
+    argocd.argoproj.io/sync-options: Prune=confirm
 spec:
   project: default
   source:
@@ -13,8 +17,5 @@ spec:
     server: {{ .Values.spec.destination.server }}
     namespace: tailscale
   syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
     syncOptions:
       - CreateNamespace=true
