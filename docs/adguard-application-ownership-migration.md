@@ -39,9 +39,9 @@ The migration relies on two Argo CD behaviors documented for v3.6.7:
 
 Official documentation:
 
-* [Resource tracking](https://argo-cd.readthedocs.io/en/v3.6.7/user-guide/resource_tracking/)
-* [Application deletion and finalizers](https://argo-cd.readthedocs.io/en/v3.6.7/user-guide/app_deletion/)
-* [Pruning with confirmation](https://argo-cd.readthedocs.io/en/v3.6.7/user-guide/sync-options/#resource-pruning-with-confirmation)
+* [Resource tracking](https://github.com/argoproj/argo-cd/blob/v3.6.7/docs/user-guide/resource_tracking.md)
+* [Application deletion and finalizers](https://github.com/argoproj/argo-cd/blob/v3.6.7/docs/user-guide/app_deletion.md)
+* [Pruning with confirmation](https://github.com/argoproj/argo-cd/blob/v3.6.7/docs/user-guide/sync-options.md#resource-pruning-with-confirmation)
 
 ## Staged procedure
 
