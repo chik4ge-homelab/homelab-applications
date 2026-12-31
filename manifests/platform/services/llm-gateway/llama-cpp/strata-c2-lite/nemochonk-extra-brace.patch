@@ -1,0 +1,136 @@
+diff --git a/terminal/serve/nemochonk_dialect.py b/terminal/serve/nemochonk_dialect.py
+index 42f4c27ab..65665835e 100644
+--- a/terminal/serve/nemochonk_dialect.py
++++ b/terminal/serve/nemochonk_dialect.py
+@@ -149,6 +149,7 @@ class JsonArgs:
+       * the brackets still open after a whole value, when the model ends its turn there or goes on to its next call;
+       * a list left open at the end of its object, `{"items": ["a", "b"}` (Mistral 5 Nano Preview writes that now and then): the `]` can only belong before that `}`, except after a list
+         (`[[1, 2]}` is [[1, 2]] or [[1], 2]).  Such a call is over when the turn ends or the next tag comes: in `{"list": ["a"}, "op": 1}` the `}` was a `]`, and nothing is guessed.
++      * an extra `}` between object items in an array, only when bounded lookahead proves that the array continues with another object and the alternate missing-list-close reading is impossible.
+     Anything else (a string the reply ends in, a quote inside a string, a word that is no value, a `\\n` that may be a line end or a piece of a path, or one beside line ends that are not escaped
+     (_unsure), a `\\'` that may be a quote or a backslash and a quote) is `broken`, which says why: the call is not run."""
+ 
+@@ -310,6 +311,12 @@ class JsonArgs:
+                 self._comma, self._want, self.tagged = c, "key," if self._due[-1] == "}" else "item,", False
+                 return i + 1
+             if c == "}" and self._due[-2:] == ["}", "]"] and self._closed != "]":
++                extra = self._extra_object_brace(s, i, final)
++                if extra is None:
++                    return -1
++                if extra:
++                    self._fix("an extra closing brace between array objects")
++                    return i + 1
+                 self.mended += 1
+                 self._fix("a list left open at the end of its object")
+                 out.append(self._due.pop())
+@@ -454,6 +461,37 @@ class JsonArgs:
+         self._fix("a backslash that starts no escape")
+         return i + 1
+ 
++    def _extra_object_brace(self, s: str, i: int, final: bool) -> bool | None:
++        """Whether `s[i]` is an extra brace before the next object in this array.
++
++        A following `, {` is decisive only if the array's owning object is not itself an array item: otherwise the same bytes can mean that the owning object ended with a missing `]` and the comma begins the next outer item.  `None` holds a split candidate until the bounded whitespace lookahead can decide.
++        """
++        if len(self._due) >= 3 and self._due[-3] == "]":
++            return False
++
++        j = i + 1
++        gap = 0
++        while j < len(s) and s[j] in " \t\r\n":
++            j += 1
++            gap += 1
++            if gap > MAX_GAP_CHARS:
++                return False
++        if j == len(s):
++            return False if final else None
++        if s[j] != ",":
++            return False
++
++        j += 1
++        gap = 0
++        while j < len(s) and s[j] in " \t\r\n":
++            j += 1
++            gap += 1
++            if gap > MAX_GAP_CHARS:
++                return False
++        if j == len(s):
++            return False if final else None
++        return s[j] == "{"
++
+     def _path(self, s: str, i: int, out: list, final: bool) -> int | None:
+         """s[i] is a single backslash after a drive letter -> how far the path is read, -1 to wait for its end, None: no path after all."""
+         whole = None
+diff --git a/terminal/serve/test_nemochonk_dialect.py b/terminal/serve/test_nemochonk_dialect.py
+index 67c9f2cab..9c513ffab 100644
+--- a/terminal/serve/test_nemochonk_dialect.py
++++ b/terminal/serve/test_nemochonk_dialect.py
+@@ -442,6 +442,24 @@ class ArgumentsTest(unittest.TestCase):
+             json.loads(want)
+         self.assertEqual(self.read('{"a": [1[TOOL_CALLS]g[ARGS]{}'), ('{"a": [1]}', "[TOOL_CALLS]g[ARGS]{}", ("a closing bracket left out",), ""))
+ 
++    def test_one_extra_brace_between_array_objects_is_removed(self):
++        cases = (('{"action":"create","tasks":[{"subject":"a"}},{"subject":"b"}]}',
++                  '{"action":"create","tasks":[{"subject":"a"},{"subject":"b"}]}'),
++                 ('{"action":"create","tasks":[{"subject":"a"}} \n , \t {"subject":"b"}]}',
++                  '{"action":"create","tasks":[{"subject":"a"} \n , \t {"subject":"b"}]}'))
++        for text, fixed in cases:
++            self.assertEqual(self.read(text), (fixed, "", ("an extra closing brace between array objects",), ""), text)
++            self.assertEqual(json.loads(fixed), {"action": "create", "tasks": [{"subject": "a"}, {"subject": "b"}]})
++
++    def test_a_missing_inner_array_close_is_not_mistaken_for_an_extra_brace(self):
++        text = '{"phases":[{"items":[{"x":1}},{"items":[]}]}'
++        fixed = '{"phases":[{"items":[{"x":1}]},{"items":[]}]}'
++        self.assertEqual(self.read(text), (fixed, "", ("a list left open at the end of its object",), ""))
++
++    def test_an_incomplete_object_after_an_extra_brace_is_not_a_tool_argument(self):
++        args = '{"tasks":[{"subject":"a"}},{"subject":'
++        self.assertEqual(self.read(args)[0], None)
++
+     def test_an_escape_beside_a_line_end_as_it_is_can_be_read_two_ways(self):
+         # a model that does not escape its line ends may have copied the backslashes of the code as they are: read as escapes, `print('a\nb')` is cut in two lines and `\bword\b` holds two U+0008
+         two = "a backslash in its arguments can be read two ways"
+diff --git a/terminal/serve/test_nemochonk_serve_e2e.py b/terminal/serve/test_nemochonk_serve_e2e.py
+index b9d11f576..cc447e3c4 100644
+--- a/terminal/serve/test_nemochonk_serve_e2e.py
++++ b/terminal/serve/test_nemochonk_serve_e2e.py
+@@ -350,6 +350,39 @@ class NemochonkServeE2E(unittest.TestCase):
+             self.assertNotIn("<tool_call>", streamed)
+             self.assertNotIn("[TOOL_CALLS]", streamed)
+ 
++    def test_extra_brace_tool_call_matches_buffered_and_sse(self):
++        args = '{"action":"create","tasks":[{"subject":"a"}},{"subject":"b"}]}'
++        incomplete = '{"action":"create","tasks":[{"subject":"a"}},{"subject":'
++        want = {"action": "create", "tasks": [{"subject": "a"}, {"subject": "b"}]}
++        tools = [{"type": "function", "function": {"name": "todo", "description": "Create tasks", "parameters": {"type": "object"}}}]
++        body = {"messages": [{"role": "user", "content": "Create two tasks."}], "tools": tools}
++        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), [f"[TOOL_CALLS]todo[ARGS]{args}{EOS}"] * 2 + [f"[TOOL_CALLS]todo[ARGS]{incomplete}{EOS}"] * 2) as h:
++            response = post_json(f"{h.base}/v1/chat/completions", body)["choices"][0]
++            self.assertEqual(response["finish_reason"], "tool_calls")
++            self.assertEqual(len(response["message"]["tool_calls"]), 1)
++            call = response["message"]["tool_calls"][0]
++            self.assertEqual(call["function"]["name"], "todo")
++            self.assertEqual(call["function"]["arguments"], '{"action":"create","tasks":[{"subject":"a"},{"subject":"b"}]}')
++            self.assertEqual(json.loads(call["function"]["arguments"]), want)
++
++            events = post_sse(f"{h.base}/v1/chat/completions", body)
++            deltas = [c for e in events if e.get("choices") for c in (e["choices"][0]["delta"].get("tool_calls") or [])]
++            self.assertEqual([c["function"]["name"] for c in deltas if c["function"].get("name")], ["todo"])
++            streamed_args = "".join(c["function"].get("arguments") or "" for c in deltas)
++            self.assertEqual(streamed_args, call["function"]["arguments"])
++            self.assertEqual(json.loads(streamed_args), want)
++            finishes = [e["choices"][0].get("finish_reason") for e in events if e.get("choices") and e["choices"][0].get("finish_reason")]
++            self.assertEqual(finishes, ["tool_calls"])
++
++            rejected = post_json(f"{h.base}/v1/chat/completions", body)["choices"][0]
++            self.assertEqual(rejected["finish_reason"], "stop")
++            self.assertFalse(rejected["message"].get("tool_calls"))
++            rejected_events = post_sse(f"{h.base}/v1/chat/completions", body)
++            rejected_deltas = [c for e in rejected_events if e.get("choices") for c in (e["choices"][0]["delta"].get("tool_calls") or [])]
++            self.assertEqual(rejected_deltas, [])
++            rejected_finishes = [e["choices"][0].get("finish_reason") for e in rejected_events if e.get("choices") and e["choices"][0].get("finish_reason")]
++            self.assertEqual(rejected_finishes, ["stop"])
++
+     def test_an_explicit_min_p_of_zero_reaches_the_engine(self):
+         """PR #10138 fork #87 (b): the card's min_p 0.005 is the default only for a request that names none; a request's own min_p=0 (no truncation) is sent as min_p=0.0."""
+         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), ["Hi" + EOS] * 3) as h:
