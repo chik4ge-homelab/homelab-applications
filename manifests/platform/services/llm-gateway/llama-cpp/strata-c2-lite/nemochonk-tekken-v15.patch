@@ -1,0 +1,866 @@
+diff --git a/terminal/serve/frontend.py b/terminal/serve/frontend.py
+index 326e0cdf8..fd12b4d87 100644
+--- a/terminal/serve/frontend.py
++++ b/terminal/serve/frontend.py
+@@ -115,7 +115,7 @@ class ChatTemplate:
+         self._is_qwen4 = _qwen4_dialect.is_qwen4_template(self.source)           # Qwen4-35B-A3B (serve/qwen4_dialect.py): `Reasoning effort is set to X.`, levels off / low / high / xhigh
+         template_source = self.source
+         self.native_json_schema = False          # NemoChonk: the pack's pinned template, extended to write a response schema into `[MODEL_SETTINGS]` (serve/nemochonk_dialect.py)
+-        self._gguf_template = False              # NemoChonk: the template of the Contour C2-Lite GGUF, used as it is, as llama.cpp does
++        self._gguf_template = False              # NemoChonk: recognize llama.cpp's GGUF template structurally, then apply Tekken v15 normalization
+         if self._is_nemochonk:
+             from serve import nemochonk_dialect as _nd
+             patched = _nd.pinned_template(self.source)
+@@ -138,7 +138,8 @@ class ChatTemplate:
+                                                       and not _text_of(m.get("content")).strip()
+                                                       and not m.get("content_blocks")
+                                                       and not _has_image(m.get("content")) and not m.get("tool_calls")
+-                                                      and not (self._is_nemochonk and (m.get("reasoning_content") or m.get("thinking"))))]     # (NemoChonk: a turn of reasoning only is a turn, `[THINK]..[/THINK]</s>`)
++                    and not (self._is_nemochonk and (m.get("reasoning_content") or m.get("reasoning") or m.get("thinking")
++                         or _has_thinking_content(m.get("content")))))]     # (NemoChonk: a turn of reasoning only is a turn, `[THINK]..[/THINK]</s>`)
+         if self._is_hy4 and (kwargs or tools is not None):
+             from serve import hy4_dialect
+             kwargs = hy4_dialect.template_kwargs(kwargs, tools=tools, allow_max=self._hy4_supports_max)
+@@ -153,8 +154,8 @@ class ChatTemplate:
+             from serve import nemochonk_dialect
+             schema = (kwargs or {}).get("json_schema")
+             kwargs = nemochonk_dialect.template_kwargs({k: v for k, v in (kwargs or {}).items() if k != "json_schema"})
+-            if self._gguf_template:                              # the GGUF's own template merges the turns and writes the settings itself; it only needs the call arguments and the tools in its form
+-                messages = nemochonk_dialect.canonicalize_calls(messages)
++            if self._gguf_template:                              # the GGUF template merges turns and writes settings; normalize only Tekken-v15 request details before rendering
++                messages = nemochonk_dialect.prepare_gguf_messages(nemochonk_dialect.canonicalize_calls(messages))
+                 tools = nemochonk_dialect.gguf_tools(tools)
+                 if schema is not None:
+                     kwargs["json_schema"] = schema
+@@ -362,6 +363,7 @@ class ChatTemplate:
+ # ------------------------------------------------------------------------------------------------ requests
+ # The content-part types the readers take as text (a part with no type that has a "text" field reads as text too)
+ TEXT_PARTS = ("text", "input_text", None)
++THINKING_PARTS = ("thinking",)
+ 
+ 
+ def _text_of(content) -> str:
+@@ -546,10 +548,10 @@ def _image_source(part: dict) -> str:
+     return url or ""
+ 
+ 
+-def _parts_of(content):
++def _parts_of(content, *, allow_thinking=False):
+     """Message content for the template: a string when there is no image (unchanged behaviour), otherwise the
+-    template's list form - text items and image items, in order - whose image items carry their source."""
+-    if not _has_image(content):
++    template's list form - text, thinking and image items, in order - whose image items carry their source."""
++    if not _has_image(content) and not (allow_thinking and _has_thinking_content(content)):
+         return _text_of(content)
+     items = []
+     for part in content:
+@@ -559,9 +561,17 @@ def _parts_of(content):
+             items.append({"type": "image", "source": _image_source(part)})
+         elif part.get("type") in TEXT_PARTS and "text" in part:
+             items.append({"type": "text", "text": part.get("text", "")})
++        elif allow_thinking and part.get("type") in THINKING_PARTS:
++            items.append({"type": "thinking", "thinking": part.get("thinking", part.get("text", "")),
++                          **({"closed": part["closed"]} if "closed" in part else {})})
+     return items
+ 
+ 
++def _has_thinking_content(content) -> bool:
++    return isinstance(content, list) and any(isinstance(part, dict) and part.get("type") in THINKING_PARTS
++                                              and (part.get("thinking") or part.get("text")) for part in content)
++
++
+ # The blocks a messages request may carry: text, the image parts, thinking, tool_use and tool_result.
+ # redacted_thinking is allowed only to be dropped without an error: another server's encrypted reasoning, which
+ # carries nothing this server can read - the same reason responses.py's _reasoning_text gives for another server's
+@@ -591,6 +601,12 @@ def _check_parts(content, path: str, kinds):
+         kind = part.get("type")
+         if kind in TEXT_PARTS and "text" in part and not isinstance(part["text"], str):
+             raise ValueError(f"{path}[{j}].text must be a string")
++        if kind == "thinking" and kind in kinds:
++            thinking = part.get("thinking", part.get("text", ""))
++            if not isinstance(thinking, str):
++                raise ValueError(f"{path}[{j}].thinking must be a string")
++            if "closed" in part and not isinstance(part["closed"], bool):
++                raise ValueError(f"{path}[{j}].closed must be a boolean")
+         if kind == "refusal":
+             if out is content:
+                 out = list(content)
+@@ -1067,13 +1083,16 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
+             role = "system"
+         # an image is read in a user, tool or assistant message; the system prompt takes text only, as _text_of reads
+         images = role in ("user", "tool", "assistant")
+-        content = _check_parts(m.get("content"), f"messages[{i}].content",
+-                               TEXT_PARTS + IMAGE_PARTS if images else TEXT_PARTS)
+-        out = {"role": role, "content": _parts_of(content) if images else _text_of(content)}
++        allow_thinking = _FAMILY == "nemochonk" and role == "assistant"
++        content_types = TEXT_PARTS + (IMAGE_PARTS if images else ()) + (THINKING_PARTS if allow_thinking else ())
++        content = _check_parts(m.get("content"), f"messages[{i}].content", content_types)
++        out = {"role": role, "content": _parts_of(content, allow_thinking=allow_thinking) if images or allow_thinking else _text_of(content)}
+         if role == "tool":
+             out["_call_id"] = m.get("tool_call_id")
+         if m.get("reasoning_content"):
+             out["reasoning_content"] = m["reasoning_content"]
++        elif allow_thinking and m.get("reasoning"):
++            out["reasoning_content"] = m["reasoning"]
+         if m.get("tool_calls"):
+             calls = []
+             for c in _object_list(m["tool_calls"], "tool_calls"):
+@@ -1139,8 +1158,8 @@ def mark_continuation(messages: list[dict], req: dict) -> None:
+         raise ValueError("continue_final_message: the last message cannot have tool calls")
+     if _has_image(last.get("content")):
+         raise ValueError("continue_final_message: the last message must be text only")
+-    if not _text_of(last.get("content")) and not last.get("reasoning_content"):
+-        raise ValueError("continue_final_message: the last message has no text and no reasoning_content to go on from")
++    if not _text_of(last.get("content")) and not last.get("reasoning_content") and not _has_thinking_content(last.get("content")):
++        raise ValueError("continue_final_message: the last message has no text or reasoning to go on from")
+     last[CONTINUE_KEY] = True
+ 
+ 
+@@ -1149,7 +1168,20 @@ def continuation_of(messages) -> str | None:
+     last = messages[-1] if messages else None
+     if not isinstance(last, dict) or not last.get(CONTINUE_KEY):
+         return None
+-    return "answer" if _text_of(last.get("content")) else "reasoning"
++    content = last.get("content")
++    if isinstance(content, str):
++        return "answer" if content else "reasoning"
++    if isinstance(content, list):
++        for part in reversed(content):
++            if not isinstance(part, dict):
++                if part:
++                    return "answer"
++                continue
++            if part.get("type") in TEXT_PARTS and part.get("text"):
++                return "answer"
++            if part.get("type") in THINKING_PARTS and (part.get("thinking") or part.get("text")):
++                return "reasoning"
++    return "reasoning"
+ 
+ 
+ BILLING_HEADER = "x-anthropic-billing-header:"
+diff --git a/terminal/serve/nemochonk_dialect.py b/terminal/serve/nemochonk_dialect.py
+index 42f4c27ab..78efa42aa 100644
+--- a/terminal/serve/nemochonk_dialect.py
++++ b/terminal/serve/nemochonk_dialect.py
+@@ -1095,15 +1095,125 @@ _TOOL_NEW = ("    {%- elif msg[\"role\"] == \"tool\" -%}\n"
+ JSON_OBJECT_SCHEMA = {"anyOf": [{"type": "object"}, {"type": "array"}]}
+ 
+ 
+-#: the SHA-256 of the chat template inside the GGUF files of this model (llama.cpp's mistralai-NemoChonk.jinja, LF text), without the line feed that ends it in Contour C2-Lite and not in the GSQ-RCO
+-#: files of ISTA-DASLab.  It is used as it is, as llama.cpp does: it merges consecutive turns, writes the settings and the response schema, and leaves a system message where the client put it, all
+-#: by itself.
+-GGUF_TEMPLATE_SHA256 = "6088f7246d94a7207936f1e64ee1ebd4d983ef25d559d752f4f64ea2e60fd2eb"
+-
+-
+ def is_gguf_template(source: str) -> bool:
+-    import hashlib
+-    return hashlib.sha256(str(source or "").replace("\r\n", "\n").rstrip("\n").encode("utf-8")).hexdigest() == GGUF_TEMPLATE_SHA256
++    """Recognize the GGUF's Tekken v15 template by the operations it implements.
++
++    A file hash made this model's normalization silently disappear when only the GGUF template's whitespace or
++    comments changed.  This is only called after the template has already been identified as NemoChonk; require the
++    distinct message, tool, settings and continuation markers that distinguish the llama.cpp GGUF template from the
++    pack's template (the latter is handled by ``pinned_template``).
++    """
++    text = str(source or "")
++    markers = (
++        "macro content(message, state)",
++        "[SYSTEM_PROMPT]",
++        "[AVAILABLE_TOOLS]",
++        "[MODEL_SETTINGS]",
++        "[TOOL_CALLS]",
++        "[ARGS]",
++        "[TOOL_RESULTS]",
++        "message.reasoning_content",
++        "message.prefix",
++        "eos_token",
++    )
++    return all(marker in text for marker in markers)
++
++
++def prepare_gguf_messages(messages):
++    """Apply the request normalization llama.cpp's NemoChonk GGUF template assumes.
++
++    Tekken v15 moves one trailing image to the start of its user turn and strips trailing ASCII spaces from the last
++    text part of a plain assistant turn.  The image move is limited to a single trailing image following actual text;
++    image order in every other shape remains as supplied.  Copies are made only for changed messages.
++    """
++    if not isinstance(messages, list) or not messages:
++        return messages
++    out = list(messages)
++    changed = False
++
++    def items(message):
++        content = message.get("content")
++        if isinstance(content, str):
++            return [{"type": "text", "text": content}]
++        if isinstance(content, list):
++            return list(content)
++        return []
++
++    i = 0
++    while i < len(out):
++        message = out[i]
++        role = message.get("role") if isinstance(message, dict) else None
++        if role not in ("user", "assistant"):
++            i += 1
++            continue
++        j = i + 1
++        while j < len(out) and isinstance(out[j], dict) and out[j].get("role") == role:
++            j += 1
++        run = out[i:j]
++
++        if role == "user":
++            locations, nonempty_text = [], 0
++            last_nonempty = None
++            for mi, msg in enumerate(run):
++                for pi, part in enumerate(items(msg)):
++                    if not isinstance(part, dict):
++                        if part:
++                            nonempty_text += 1
++                            last_nonempty = (mi, pi, "text")
++                        continue
++                    kind = part.get("type")
++                    if kind in ("image", "image_url"):
++                        locations.append((mi, pi, part))
++                        last_nonempty = (mi, pi, "image")
++                    elif kind in _TEXT_TYPES and isinstance(part.get("text"), str) and part["text"]:
++                        nonempty_text += 1
++                        last_nonempty = (mi, pi, "text")
++            if len(locations) == 1 and nonempty_text and last_nonempty is not None and last_nonempty[2] == "image":
++                mi, pi, image = locations[0]
++                source_index = i + mi
++                source_parts = items(out[source_index])
++                del source_parts[pi]
++                out[source_index] = {**out[source_index], "content": source_parts}
++                first_parts = items(out[i])
++                first_parts.insert(0, image)
++                out[i] = {**out[i], "content": first_parts}
++                changed = True
++        else:
++            has_thinking = any(
++                msg.get("reasoning_content") or msg.get("reasoning") or msg.get("thinking")
++                or any(isinstance(part, dict) and part.get("type") == "thinking"
++                       and (part.get("thinking") or part.get("text")) for part in items(msg))
++                for msg in run
++            )
++            last_text = None
++            if not has_thinking:
++                for mi, msg in enumerate(run):
++                    content = msg.get("content")
++                    if isinstance(content, str) and content:
++                        last_text = (mi, None)
++                    elif isinstance(content, list):
++                        for pi, part in enumerate(content):
++                            if isinstance(part, dict) and part.get("type") in _TEXT_TYPES and isinstance(part.get("text"), str) and part["text"]:
++                                last_text = (mi, pi)
++            if last_text is not None:
++                mi, pi = last_text
++                message_index = i + mi
++                msg = out[message_index]
++                if pi is None:
++                    stripped = msg["content"].rstrip(" ")
++                    if stripped != msg["content"]:
++                        out[message_index] = {**msg, "content": stripped}
++                        changed = True
++                else:
++                    parts = list(msg["content"])
++                    part = parts[pi]
++                    stripped = part["text"].rstrip(" ")
++                    if stripped != part["text"]:
++                        parts[pi] = {**part, "text": stripped}
++                        out[message_index] = {**msg, "content": parts}
++                        changed = True
++        i = j
++    return out if changed else messages
+ 
+ 
+ def gguf_tools(tools) -> list | None:
+diff --git a/terminal/serve/server.py b/terminal/serve/server.py
+index 79526eb53..4503fa586 100644
+--- a/terminal/serve/server.py
++++ b/terminal/serve/server.py
+@@ -7062,17 +7062,47 @@ class Service:
+         the template's open thinking block.  A template that does not write the part to continue is a 400."""
+         mode = continuation_of(messages)
+         last = {k: v for k, v in messages[-1].items() if k != CONTINUE_KEY}
+-        if any(self.CONTINUE_MARK in str(m.get("content", "")) + str(m.get("reasoning_content", "")) for m in messages):
++        if any(self.CONTINUE_MARK in str(m.get("content", "")) + str(m.get("reasoning_content", ""))
++               + str(m.get("reasoning", "")) for m in messages):
+             raise ValueError("continue_final_message: a message holds the server's continuation mark")
+         if mode == "reasoning":
+             if not thinking_enabled(kwargs):
+                 raise ValueError("continue_final_message: the last message has only reasoning_content, and thinking is off")
+-            last["reasoning_content"] = last["reasoning_content"] + self.CONTINUE_MARK
+-            last["content"] = ""
++            if last.get("reasoning_content"):
++                last["reasoning_content"] = last["reasoning_content"] + self.CONTINUE_MARK
++                last["content"] = ""
++            else:
++                content = last.get("content")
++                if not isinstance(content, list):
++                    raise ValueError("continue_final_message: the last message has no reasoning block to go on from")
++                parts = list(content)
++                at = next((i for i in range(len(parts) - 1, -1, -1)
++                           if isinstance(parts[i], dict) and parts[i].get("type") == "thinking"
++                           and (parts[i].get("thinking") or parts[i].get("text"))), None)
++                if at is None:
++                    raise ValueError("continue_final_message: the last message has no reasoning block to go on from")
++                part = dict(parts[at])
++                key = "thinking" if "thinking" in part else "text"
++                part[key] = str(part.get(key) or "") + self.CONTINUE_MARK
++                parts[at] = part
++                last["content"] = parts
+         else:
+             text = last.get("content")
+-            last["content"] = (text if isinstance(text, str) else "".join(
+-                p.get("text", "") for p in text if isinstance(p, dict))) + self.CONTINUE_MARK
++            if isinstance(text, str):
++                last["content"] = text + self.CONTINUE_MARK
++            elif isinstance(text, list):
++                parts = list(text)
++                at = next((i for i in range(len(parts) - 1, -1, -1)
++                           if isinstance(parts[i], dict) and parts[i].get("type") in (None, "text", "input_text")
++                           and parts[i].get("text")), None)
++                if at is None:
++                    raise ValueError("continue_final_message: the last message has no text to go on from")
++                part = dict(parts[at])
++                part["text"] = str(part.get("text") or "") + self.CONTINUE_MARK
++                parts[at] = part
++                last["content"] = parts
++            else:
++                raise ValueError("continue_final_message: the last message has no text to go on from")
+         rendered = self.render_prompt(messages[:-1] + [last], tools, kwargs)
+         if rendered.count(self.CONTINUE_MARK) != 1:
+             raise ValueError(f"continue_final_message: this model's chat template does not write the {mode} of the last "
+@@ -7286,6 +7316,8 @@ class Service:
+             kwargs = {**kwargs, "enable_thinking": ling32_dialect.wants_thinking(kwargs)}
+         fetched = self._note_unreadable_tool_images(messages, cancel, retained)
+         self._restore_reasoning(messages, log=kwargs.get("enable_thinking") is not False)
++        if self.nemochonk and getattr(self.template, "_gguf_template", False):
++            messages = nemochonk_dialect.prepare_gguf_messages(messages)
+         ids, closed = self._encode_prompt(messages, tools, kwargs)
+         encoded_ids = ids
+         thinking = thinking_enabled(kwargs)
+@@ -11079,6 +11111,8 @@ def make_handler(svc: Service):
+                     tools = None
+                 force = svc.force_text(forced_call(req.get("tool_choice"), tools))
+                 messages, validator = prepare_format(req.get("response_format"), messages, with_tools=bool(tools))   # its schema is written into the prompt
++                if svc.nemochonk and getattr(svc.template, "_gguf_template", False):
++                    messages = nemochonk_dialect.prepare_gguf_messages(messages)
+                 if validator is not None and req.get("strata_mcp"):
+                     raise ValueError("structured response_format with MCP is not supported")   # as the chat route says it
+                 kw["add_generation_prompt"] = bool(req.get("add_generation_prompt", True))
+diff --git a/terminal/serve/test_nemochonk_serve_e2e.py b/terminal/serve/test_nemochonk_serve_e2e.py
+index b9d11f576..7fa4a7360 100644
+--- a/terminal/serve/test_nemochonk_serve_e2e.py
++++ b/terminal/serve/test_nemochonk_serve_e2e.py
+@@ -32,6 +32,7 @@ import strata_tokenizer
+ from strata_control import nemochonk_family as fam
+ 
+ TEMPLATE = TERMINAL / "tests" / "data" / "nemochonk" / "chat_template.jinja"
++GGUF_TEMPLATE = TERMINAL / "tests" / "data" / "nemochonk" / "chat_template_gguf.jinja"
+ EOS = "</s>"
+ CALL = '[TOOL_CALLS]get_weather[ARGS]{"city": "Paris", "days": 3}'
+ TOOLS = [{"type": "function", "function": {"name": "get_weather", "description": "Weather of a city",
+@@ -44,7 +45,7 @@ def _free_port() -> int:
+         return s.getsockname()[1]
+ 
+ 
+-def small_tokenizer(tok_dir: Path):
++def small_tokenizer(tok_dir: Path, template: Path = TEMPLATE):
+     """The real file's layout in miniature: ids 0..999 control tokens (the model's own names at the model's own ids, `<SPECIAL_n>` elsewhere), the 256 bytes from 1000, a few merges."""
+     b2u = strata_tokenizer.bytes_to_unicode()
+     added = []
+@@ -62,7 +63,7 @@ def small_tokenizer(tok_dir: Path):
+           "pre_tokenizer": {"type": "Sequence", "pretokenizers": [{"type": "Split", "pattern": {"Regex": strata_tokenizer.NEMOCHONK_PATTERN}, "behavior": "Isolated", "invert": False},
+                                                                     {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False}]},
+           "model": {"type": "BPE", "vocab": vocab, "merges": merges, "ignore_merges": False, "byte_fallback": False}}
+-    nemochonk_tokenizer.convert(hf, TEMPLATE.read_text(encoding="utf-8"), tok_dir)
++    nemochonk_tokenizer.convert(hf, template.read_text(encoding="utf-8"), tok_dir)
+     return nemochonk_tokenizer.load_dir(tok_dir)
+ 
+ 
+@@ -156,11 +157,11 @@ WAYS = [{"stream": stream, **api} for api in ({}, {"anthropic": True}, {"respons
+ 
+ 
+ class Harness:
+-    def __init__(self, tmp: Path, scripts: list, *, cfg_extra: dict | None = None, extra_args: list | None = None, model_file_name: str = "NemoChonk-Nano-95B-A7B-Ultra.strata", env: dict | None = None):
++    def __init__(self, tmp: Path, scripts: list, *, cfg_extra: dict | None = None, extra_args: list | None = None, model_file_name: str = "NemoChonk-Nano-95B-A7B-Ultra.strata", env: dict | None = None, template: Path = TEMPLATE):
+         self.env = env or {}
+         self.tmp = tmp
+         self.tok_dir = tmp / "tok"
+-        self.tok = small_tokenizer(self.tok_dir)
++        self.tok = small_tokenizer(self.tok_dir, template)
+         self.record_path = tmp / "gens.log"
+         script_path = tmp / "scripts.json"
+         script_path.write_text(json.dumps([self.encode(s) for s in scripts]), encoding="utf-8")
+@@ -232,6 +233,63 @@ class Harness:
+ 
+ 
+ class NemochonkServeE2E(unittest.TestCase):
++    def test_gguf_template_openai_tool_call_stream_and_nonstream(self):
++        call = '[TOOL_CALLS]get_weather[ARGS]{"city": "Paris", "days": 3}'
++        body = {"messages": [{"role": "user", "content": "weather?"}], "tools": TOOLS}
++        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), [call + EOS] * 2, template=GGUF_TEMPLATE) as h:
++            plain = post_json(f"{h.base}/v1/chat/completions", body)["choices"][0]
++            events = post_sse(f"{h.base}/v1/chat/completions", body)
++            self.assertEqual(plain["finish_reason"], "tool_calls")
++            self.assertEqual(plain["message"]["tool_calls"][0]["function"]["name"], "get_weather")
++            deltas = [tc for event in events if event.get("choices") for tc in (event["choices"][0]["delta"].get("tool_calls") or [])]
++            self.assertEqual([tc["function"]["name"] for tc in deltas if tc["function"].get("name")], ["get_weather"])
++            self.assertEqual([event["choices"][0]["finish_reason"] for event in events
++                              if event.get("choices") and event["choices"][0].get("finish_reason")], ["tool_calls"])
++            self.assertIn("[AVAILABLE_TOOLS]", h.gens()[0][1])
++
++    def test_gguf_template_maps_reasoning_alias_and_preserves_typed_thinking(self):
++        history = [
++            {"role": "user", "content": "first"},
++            {"role": "assistant", "reasoning": "plan alias", "content": "plain answer   "},
++            {"role": "user", "content": "next"},
++            {"role": "assistant", "content": [{"type": "thinking", "thinking": "typed plan", "closed": True},
++                                                   {"type": "text", "text": "typed answer"}]},
++            {"role": "user", "content": "finish"},
++        ]
++        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), ["done" + EOS], template=GGUF_TEMPLATE) as h:
++            post_json(f"{h.base}/v1/chat/completions", {"messages": history})
++            prompt = h.gens()[0][1]
++            # Mistral Common only strips trailing ASCII spaces from a plain text assistant turn; this one has thought.
++            self.assertIn("[THINK]plan alias[/THINK]plain answer   </s>[INST]next[/INST]", prompt)
++            self.assertIn("[THINK]typed plan[/THINK]typed answer</s>[INST]finish[/INST]", prompt)
++
++    def test_gguf_response_format_is_in_native_settings_for_stream_and_nonstream(self):
++        body = {"messages": [{"role": "user", "content": "return a name"}],
++                "response_format": {"type": "json_schema", "json_schema": {"name": "person",
++                    "schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}}
++        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), ['{"name": "Ada"}' + EOS] * 2, template=GGUF_TEMPLATE) as h:
++            plain = post_json(f"{h.base}/v1/chat/completions", body)["choices"][0]
++            events = post_sse(f"{h.base}/v1/chat/completions", body)
++            self.assertEqual(plain["finish_reason"], "stop")
++            streamed = "".join(event["choices"][0]["delta"].get("content") or "" for event in events if event.get("choices"))
++            self.assertEqual(streamed, '{"name":"Ada"}')
++            for _head, prompt, _ids in h.gens():
++                self.assertIn('[MODEL_SETTINGS]{"json_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}, "reasoning_effort": "high"}[/MODEL_SETTINGS]', prompt)
++
++    def test_gguf_typed_thinking_and_text_can_continue_as_prefills(self):
++        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), ["more" + EOS] * 2, template=GGUF_TEMPLATE) as h:
++            post_json(f"{h.base}/v1/chat/completions", {"messages": [
++                {"role": "user", "content": "q"},
++                {"role": "assistant", "content": [{"type": "thinking", "thinking": "unfinished plan"}]},
++            ], "continue_final_message": True})
++            self.assertTrue(h.gens()[0][1].endswith("[THINK]unfinished plan"))
++            post_json(f"{h.base}/v1/chat/completions", {"messages": [
++                {"role": "user", "content": "q"},
++                {"role": "assistant", "content": [{"type": "thinking", "thinking": "plan"},
++                                                       {"type": "text", "text": "unfinished answer"}]},
++            ], "continue_final_message": True})
++            self.assertTrue(h.gens()[1][1].endswith("[THINK]plan[/THINK]unfinished answer"))
++
+     def test_a_chat_and_the_gen_keys_of_the_model_cards_sampling(self):
+         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, Harness(Path(td), ["Hello there!" + EOS]) as h:
+             r = post_json(f"{h.base}/v1/chat/completions", {"model": "nemochonk-ultra", "messages": [{"role": "user", "content": "Say hi"}]})
+diff --git a/terminal/serve/test_nemochonk_tekken_parity.py b/terminal/serve/test_nemochonk_tekken_parity.py
+new file mode 100644
+index 000000000..07acc3d02
+--- /dev/null
++++ b/terminal/serve/test_nemochonk_tekken_parity.py
+@@ -0,0 +1,291 @@
++"""Mistral Tekken v15 serializer parity for the C2-Lite NemoChonk GGUF template.
++
++The official tokenizer file is pinned by ``TEKKEN_REVISION`` and downloaded only by the candidate-build test job.
++The comparison uses synthetic messages; it never loads model weights or any user conversation.
++"""
++from __future__ import annotations
++
++import json
++import os
++import sys
++import unittest
++from pathlib import Path
++
++TERMINAL = Path(__file__).resolve().parents[1]
++if str(TERMINAL) not in sys.path:
++    sys.path.insert(0, str(TERMINAL))
++if str(TERMINAL / "tools") not in sys.path:
++    sys.path.insert(0, str(TERMINAL / "tools"))
++
++from serve import frontend, nemochonk_dialect
++from serve.frontend import ChatTemplate, images_of
++from serve.structured import format_schema
++
++GGUF_TEMPLATE = TERMINAL / "tests" / "data" / "nemochonk" / "chat_template_gguf.jinja"
++TEKKEN_REVISION = "001e8a39c5a0559a4da5683056bcc5547f0a2a18"
++WORDS = [
++    "plain", " leading", "trailing ", "two  spaces", "café 日本語", "emoji 🚀 🧠",
++    "[INST] literal [/INST]", "[TOOL_CALLS][ARGS]", "<s> [/MODEL_SETTINGS]", 'brackets {"x":1}',
++]
++
++
++def synthetic_cases():
++    """Ten OpenAI shapes, forty independently varied strings/values each."""
++    cases = []
++    efforts = ("low", "high", "max", "high")  # Mistral Common 1.13.1 accepts only these Tekken v15 levels.
++    for i in range(40):
++        cases.append(("plain", {"messages": [{"role": "user", "content": WORDS[i % len(WORDS)] + f" #{i}"}],
++                       "reasoning_effort": efforts[i % len(efforts)]}))
++    for i in range(40):
++        word = WORDS[(i + 3) % len(WORDS)]
++        cases.append(("system", {"messages": [{"role": "system", "content": word + f" system #{i}"},
++                                               {"role": "user", "content": f"ask {i}"}],
++                       "reasoning_effort": efforts[i % len(efforts)]}))
++    for i in range(40):
++        word = WORDS[(i + 1) % len(WORDS)]
++        tool = {"type": "function", "function": {"name": f"lookup_{i}", "description": f"description {word}",
++                "parameters": {"type": "object", "properties": {"value": {
++                    "type": "string" if i % 2 == 0 else "integer", "description": word}}, "required": ["value"]}}}
++        cases.append(("tools", {"messages": [{"role": "user", "content": f"use lookup_{i}"}], "tools": [tool],
++                       "reasoning_effort": "high"}))
++    for i in range(40):
++        name, call_id = f"run_{i}", f"call_{i}"
++        args = "" if i % 8 == 0 else json.dumps({"path": f"/tmp/{i}", "note": WORDS[i % len(WORDS)]},
++                                                 ensure_ascii=False, separators=(",", ":"))
++        tool = {"type": "function", "function": {"name": name, "description": "run", "parameters": {
++            "type": "object", "properties": {"path": {"type": "string"}, "note": {"type": "string"}}}}}
++        messages = [{"role": "user", "content": f"run #{i}"},
++                    {"role": "assistant", "content": "", "tool_calls": [{"id": call_id, "type": "function",
++                     "function": {"name": name, "arguments": args}}]},
++                    {"role": "tool", "tool_call_id": call_id, "content": f"result {WORDS[i % len(WORDS)]}"},
++                    {"role": "user", "content": f"continue #{i}"}]
++        cases.append(("tool-history", {"messages": messages, "tools": [tool], "reasoning_effort": "high"}))
++    for i in range(40):
++        calls, tools, results = [], [], []
++        for j in range(2):
++            name, call_id = f"parallel_{i}_{j}", f"p_{i}_{j}"
++            tools.append({"type": "function", "function": {"name": name, "description": f"parallel {j}",
++                          "parameters": {"type": "object", "properties": {"value": {"type": "integer"}}}}})
++            calls.append({"id": call_id, "type": "function", "function": {"name": name,
++                          "arguments": json.dumps({"value": i + j})}})
++            results.append({"role": "tool", "tool_call_id": call_id, "content": f"r{i}_{j}"})
++        messages = [{"role": "user", "content": f"parallel #{i}"},
++                    {"role": "assistant", "content": "", "tool_calls": calls}, *results,
++                    {"role": "user", "content": f"next #{i}"}]
++        cases.append(("parallel", {"messages": messages, "tools": tools, "reasoning_effort": "high"}))
++    for i in range(40):
++        word = WORDS[(i + 2) % len(WORDS)]
++        messages = [{"role": "user", "content": f"q{i}"},
++                    {"role": "assistant", "reasoning_content": f"plan {word}", "content": f"answer {word}"},
++                    {"role": "user", "content": f"follow {i}"}]
++        cases.append(("reasoning-content", {"messages": messages, "reasoning_effort": "high"}))
++    for i in range(40):
++        word = WORDS[(i + 4) % len(WORDS)]
++        assistant = ({"role": "assistant", "content": f"answer {word}   "} if i < 20 else
++                     {"role": "assistant", "reasoning": f"plan {word}", "content": f"answer {word}"})
++        cases.append(("reasoning-alias-or-trailing-space", {"messages": [
++            {"role": "user", "content": f"q{i}"}, assistant, {"role": "user", "content": f"next {i}"}],
++            "reasoning_effort": "high"}))
++    for i in range(40):
++        messages = [{"role": "user", "content": f"A{i}"}, {"role": "user", "content": ""},
++                    {"role": "user", "content": f"B{i}"}, {"role": "assistant", "content": f"answer {i}"},
++                    {"role": "assistant", "content": f"continued {i}"}, {"role": "user", "content": f"end {i}"}]
++        cases.append(("consecutive-turns", {"messages": messages, "reasoning_effort": "high"}))
++    for i in range(40):
++        schema = {"type": "object", "properties": {f"p{i}": {"type": "string", "description": WORDS[i % len(WORDS)]},
++                  "n": {"type": "integer"}}, "required": [f"p{i}"]}
++        response_format = ({"type": "json_schema", "json_schema": {"name": f"out_{i}", "description": "extract",
++                             "strict": bool(i % 2), "schema": schema}} if i % 2 == 0 else {"type": "json_object"})
++        cases.append(("json-schema", {"messages": [{"role": "user", "content": f"extract {i}"}],
++                       "response_format": response_format, "reasoning_effort": efforts[i % len(efforts)]}))
++    for i in range(40):
++        word = WORDS[(i + 5) % len(WORDS)]
++        content = ([{"type": "thinking", "thinking": f"plan {word}", "closed": True},
++                    {"type": "text", "text": f"answer {i}"}] if i < 20 else f"literal {word}")
++        messages = [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": content},
++                    {"role": "user", "content": f"next {i}"}]
++        cases.append(("typed-thinking-or-literal", {"messages": messages, "reasoning_effort": "high"}))
++    return cases
++
++
++def mistral_request(req, common):
++    from mistral_common.protocol.instruct.chunk import TextChunk, ThinkChunk
++    from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
++    from mistral_common.protocol.instruct.request import ChatCompletionRequest, JsonSchema, ResponseFormat, ResponseFormats
++    from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
++
++    def chunks(content):
++        if not isinstance(content, list):
++            return content
++        out = []
++        for part in content:
++            kind = part.get("type") if isinstance(part, dict) else None
++            if kind in ("text", "input_text", None):
++                out.append(TextChunk(text=part.get("text", "") if isinstance(part, dict) else str(part)))
++            elif kind == "thinking":
++                out.append(ThinkChunk(thinking=part.get("thinking", part.get("text", "")), closed=part.get("closed", True)))
++            else:
++                raise ValueError(f"unsupported synthetic content type {kind}")
++        return out
++
++    messages = []
++    for raw in req["messages"]:
++        role, content = raw["role"], chunks(raw.get("content", ""))
++        if role == "system":
++            messages.append(SystemMessage(content=content))
++            continue
++        if role == "user":
++            messages.append(UserMessage(content=content))
++            continue
++        if role == "tool":
++            messages.append(ToolMessage(content=content, tool_call_id=raw.get("tool_call_id"), name=raw.get("name")))
++            continue
++        if role != "assistant":
++            raise ValueError(f"unsupported synthetic role {role}")
++        reasoning = raw.get("reasoning_content") or raw.get("reasoning")
++        if reasoning:
++            content = [ThinkChunk(thinking=str(reasoning)), *([] if not content else content if isinstance(content, list) else [TextChunk(text=content)])]
++        calls = []
++        for index, call in enumerate(raw.get("tool_calls") or []):
++            fn = call.get("function", call)
++            arguments = fn.get("arguments", "{}")
++            if isinstance(arguments, dict):
++                arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
++            calls.append(ToolCall(id=call.get("id", f"c{index}"),
++                                  function=FunctionCall(name=fn["name"], arguments=arguments)))
++        messages.append(AssistantMessage(content=content, tool_calls=calls or None))
++
++    tools = []
++    for raw in req.get("tools") or []:
++        fn = raw.get("function", raw)
++        tools.append(Tool(function=Function(name=fn["name"], description=fn.get("description") or "",
++                                            parameters=fn.get("parameters") or {"type": "object", "properties": {}})))
++    raw_format = req.get("response_format")
++    if not raw_format:
++        response_format = ResponseFormat(type=ResponseFormats.text)
++    elif raw_format["type"] == "json_schema":
++        schema = raw_format["json_schema"]
++        response_format = ResponseFormat(type=ResponseFormats.json_schema,
++            json_schema=JsonSchema(name=schema.get("name") or "response", description=schema.get("description"),
++                                   schema=schema["schema"], strict=bool(schema.get("strict", False))))
++    elif raw_format["type"] == "json_object":
++        response_format = ResponseFormat(type=ResponseFormats.json_object)
++    else:
++        response_format = ResponseFormat(type=ResponseFormats.text)
++    return ChatCompletionRequest(messages=messages, tools=tools or None, response_format=response_format,
++                                 reasoning_effort=req.get("reasoning_effort", "high"), parallel_tool_calls=True)
++
++
++def server_prompt_and_ids(req, template, tokenizer, literals):
++    messages, tools, kwargs = frontend.openai_to_messages(req)
++    response_format = req.get("response_format") or {}
++    if response_format.get("type") in ("json_schema", "json_object"):
++        kwargs = {**kwargs, "json_schema": format_schema(response_format)}
++    messages, tools, changed = frontend.mark_think_literals(messages, tools, literals)
++    if template._is_nemochonk:
++        tools, tool_changed = frontend.mark_json_literals(tools, literals)
++        changed |= tool_changed
++        if kwargs.get("json_schema") is not None:
++            kwargs["json_schema"], schema_changed = frontend.mark_json_literals(kwargs["json_schema"], literals)
++            changed |= schema_changed
++    prompt = template.render(messages, tools=tools, **kwargs)
++    plain = ()
++    if changed:
++        prompt, plain = frontend.unmark_think_literals(prompt, literals)
++    ids = tokenizer.encode(prompt, parse_special=True, plain=plain) if plain else tokenizer.encode(prompt, parse_special=True)
++    return prompt, ids
++
++
++class NemoChonkTekkenParity(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        model = os.environ.get("NEMOCHONK_TEKKEN")
++        if not model:
++            raise unittest.SkipTest("set NEMOCHONK_TEKKEN to the pinned official tekken.json")
++        try:
++            from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
++            import nemochonk_tokenizer
++            import strata_tokenizer
++        except ImportError as exc:
++            raise unittest.SkipTest(f"mistral-common 1.13.1 is not installed: {exc}") from exc
++        cls.reference = MistralTokenizer.from_file(model)
++        tokens, merges, token_types = nemochonk_tokenizer.tekken_tables(model)
++        cls.tokenizer = strata_tokenizer.Tokenizer(tokens, merges, token_types, "nemochonk", {"bos": 1, "eos": 2, "pad": 11})
++        controls = [spelling for spelling, kind in zip(tokens, token_types) if kind == 3]
++        cls.literals = frontend.literal_tags(controls)
++        cls.template = ChatTemplate(GGUF_TEMPLATE)
++        frontend.use_family("nemochonk")
++
++    @classmethod
++    def tearDownClass(cls):
++        frontend.use_family(None)
++
++    def test_official_v15_serializer_and_token_ids_match_400_synthetic_requests(self):
++        cases = synthetic_cases()
++        self.assertEqual(len(cases), 400)
++        failures, text_matches, token_matches = [], 0, 0
++        for category, req in cases:
++            reference = self.reference.encode_chat_completion(mistral_request(req, self.reference))
++            actual_text, actual_ids = server_prompt_and_ids(req, self.template, self.tokenizer, self.literals)
++            if actual_text == reference.text:
++                text_matches += 1
++            else:
++                failures.append((category, "prompt", actual_text, reference.text))
++            if actual_ids == reference.tokens:
++                token_matches += 1
++            else:
++                failures.append((category, "token_ids", len(actual_ids), len(reference.tokens)))
++        self.assertEqual((text_matches, token_matches), (400, 400), failures[:8])
++
++
++class NemoChonkGgufNormalization(unittest.TestCase):
++    def setUp(self):
++        frontend.use_family("nemochonk")
++        self.template = ChatTemplate(GGUF_TEMPLATE)
++
++    def tearDown(self):
++        frontend.use_family(None)
++
++    def test_gguf_template_detection_is_structural_and_does_not_depend_on_hash(self):
++        source = GGUF_TEMPLATE.read_text(encoding="utf-8")
++        self.assertTrue(nemochonk_dialect.is_gguf_template(source))
++        self.assertTrue(nemochonk_dialect.is_gguf_template(source.replace("\n", "\r\n") + "\n{# harmless comment #}"))
++        self.assertFalse(nemochonk_dialect.is_gguf_template(source.replace("[TOOL_RESULTS]", "[RESULTS]")))
++
++    def test_one_trailing_image_moves_to_front_and_image_sources_follow_prompt_order(self):
++        messages, tools, kwargs = frontend.openai_to_messages({"messages": [{"role": "user", "content": [
++            {"type": "text", "text": "describe"}, {"type": "image_url", "image_url": {"url": "synthetic:image-A"}}]}]})
++        prepared = nemochonk_dialect.prepare_gguf_messages(messages)
++        prompt = self.template.render(prepared, tools=tools, **kwargs)
++        self.assertIn("[INST][IMG]describe[/INST]", prompt)
++        self.assertEqual(images_of(prepared), ["synthetic:image-A"])
++
++    def test_multiple_and_nontrailing_images_keep_their_original_order(self):
++        messages, tools, kwargs = frontend.openai_to_messages({"messages": [{"role": "user", "content": [
++            {"type": "image_url", "image_url": {"url": "synthetic:first"}},
++            {"type": "text", "text": "between"},
++            {"type": "image_url", "image_url": {"url": "synthetic:last"}},
++            {"type": "text", "text": "after"}]}]})
++        prepared = nemochonk_dialect.prepare_gguf_messages(messages)
++        self.assertEqual(images_of(prepared), ["synthetic:first", "synthetic:last"])
++        self.assertEqual(self.template.render(prepared, tools=tools, **kwargs).count("[IMG]"), 2)
++
++    def test_image_in_tool_result_stays_in_the_result_and_keeps_its_source(self):
++        messages, tools, kwargs = frontend.openai_to_messages({"messages": [
++            {"role": "user", "content": "use the image"},
++            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
++                "function": {"name": "inspect", "arguments": "{}"}}]},
++            {"role": "tool", "tool_call_id": "c1", "content": [
++                {"type": "text", "text": "before"},
++                {"type": "image_url", "image_url": {"url": "synthetic:tool-result"}},
++                {"type": "text", "text": "after"}]},
++            {"role": "user", "content": "what did it show?"},
++        ], "tools": [{"type": "function", "function": {"name": "inspect", "parameters": {"type": "object", "properties": {}}}}]})
++        prepared = nemochonk_dialect.prepare_gguf_messages(messages)
++        prompt = self.template.render(prepared, tools=tools, **kwargs)
++        self.assertIn("[TOOL_RESULTS]before[IMG]after[/TOOL_RESULTS]", prompt)
++        self.assertEqual(images_of(prepared), ["synthetic:tool-result"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/terminal/tests/data/nemochonk/chat_template_gguf.jinja b/terminal/tests/data/nemochonk/chat_template_gguf.jinja
+new file mode 100644
+index 000000000..4abca7e53
+--- /dev/null
++++ b/terminal/tests/data/nemochonk/chat_template_gguf.jinja
+@@ -0,0 +1,102 @@
++{%- macro content(message, state) -%}
++    {%- set state.sep = '\n\n' if state.text else '' -%}
++    {%- if message.content is string and message.content -%}
++        {{- state.sep + message.content -}}
++        {%- set state.text = true -%}
++    {%- elif message.content -%}
++        {%- for part in message.content -%}
++            {%- if part.type == 'text' -%}
++                {%- if part.text -%}
++                    {{- state.sep + part.text -}}
++                    {%- set state.sep = '' -%}
++                    {%- set state.text = true -%}
++                {%- endif -%}
++            {%- elif part.type in ['image', 'image_url'] and message.role in ['user', 'tool'] -%}
++                {{- '[IMG]' -}}
++                {%- set state.sep = '' -%}
++                {%- set state.text = false -%}
++            {%- elif part.type == 'thinking' and message.role == 'assistant' -%}
++                {{- '[THINK]' + part.thinking -}}
++                {%- set state.sep = '' -%}
++                {%- set state.text = false -%}
++                {%- if part.closed is not defined or part.closed -%}
++                    {{- '[/THINK]' -}}
++                {%- endif -%}
++            {%- else -%}
++                {{- raise_exception('Unsupported content for ' + message.role) -}}
++            {%- endif -%}
++        {%- endfor -%}
++    {%- endif -%}
++{%- endmacro -%}
++
++{{- bos_token -}}
++{%- set ns = namespace(first_user=true, calls=[], results=[], text=false) -%}
++{%- for message in messages -%}
++    {%- set first = loop.first or messages[loop.index0 - 1].role != message.role -%}
++    {%- set last = loop.last or messages[loop.index].role != message.role -%}
++    {%- if first or message.role == 'system' -%}
++        {%- set ns.text = false -%}
++    {%- endif -%}
++    {%- if message.role == 'system' -%}
++        {{- '[SYSTEM_PROMPT]' + content(message, ns) + '[/SYSTEM_PROMPT]' -}}
++    {%- elif message.role == 'user' -%}
++        {%- if ns.first_user -%}
++            {%- set ns.first_user = false -%}
++            {%- if tools -%}
++                {{- '[AVAILABLE_TOOLS][' -}}
++                {%- for tool in tools -%}
++                    {%- set fn = tool.function -%}
++                    {%- set spec = {'name': fn.name, 'description': fn.description or '', 'parameters': fn.parameters or {}} -%}
++                    {{- {'type': 'function', 'function': spec} | tojson -}}
++                    {%- if not loop.last %}{{ ', ' }}{% endif -%}
++                {%- endfor -%}
++                {{- '][/AVAILABLE_TOOLS]' -}}
++            {%- endif -%}
++            {%- set effort = reasoning_effort | default('high', true) -%}
++            {%- if effort not in ['low', 'high', 'max'] -%}
++                {{- raise_exception('reasoning_effort must be low, high or max') -}}
++            {%- endif -%}
++            {%- set settings = {'reasoning_effort': effort} -%}
++            {%- if json_schema is defined and json_schema is not none -%}
++                {%- set settings = {'json_schema': json_schema, 'reasoning_effort': effort} -%}
++            {%- endif -%}
++            {{- '[MODEL_SETTINGS]' + (settings | tojson) + '[/MODEL_SETTINGS]' -}}
++        {%- endif -%}
++        {%- if first %}{{ '[INST]' }}{% endif -%}
++        {{- content(message, ns) -}}
++        {%- if last %}{{ '[/INST]' }}{% endif -%}
++    {%- elif message.role == 'assistant' -%}
++        {%- if message.reasoning_content -%}
++            {{- '[THINK]' + message.reasoning_content + '[/THINK]' -}}
++            {%- set ns.text = false -%}
++        {%- endif -%}
++        {{- content(message, ns) -}}
++        {%- if first %}{% set ns.calls = [] %}{% endif -%}
++        {%- set ns.calls = ns.calls + (message.tool_calls or []) -%}
++        {%- if last -%}
++            {%- for call in ns.calls -%}
++                {%- set args = call.function.arguments or {} -%}
++                {{- '[TOOL_CALLS]' + call.function.name + '[ARGS]' -}}
++                {{- args if args is string else args | tojson -}}
++            {%- endfor -%}
++            {%- if not message.prefix %}{{ eos_token }}{% endif -%}
++        {%- endif -%}
++    {%- elif message.role == 'tool' -%}
++        {%- set ns.results = ns.results + [message] -%}
++        {%- if last -%}
++            {%- set ids = ns.calls | map(attribute='id') | list -%}
++            {%- for id in ids if id -%}
++                {%- for result in ns.results if result.tool_call_id == id -%}
++                    {{- '[TOOL_RESULTS]' + content(result, namespace(text=false)) + '[/TOOL_RESULTS]' -}}
++                {%- endfor -%}
++            {%- endfor -%}
++            {%- for result in ns.results if not result.tool_call_id or result.tool_call_id not in ids -%}
++                {{- '[TOOL_RESULTS]' + content(result, namespace(text=false)) + '[/TOOL_RESULTS]' -}}
++            {%- endfor -%}
++            {%- set ns.results = [] -%}
++            {%- set ns.calls = [] -%}
++        {%- endif -%}
++    {%- else -%}
++        {{- raise_exception('Unsupported role: ' + message.role) -}}
++    {%- endif -%}
++{%- endfor -%}

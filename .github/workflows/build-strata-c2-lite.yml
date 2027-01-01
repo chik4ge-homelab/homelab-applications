@@ -17,6 +17,7 @@ on:
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.server-overlay
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/Dockerfile.src.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/nemochonk-extra-brace.patch
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/nemochonk-tekken-v15.patch
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/conversation-spill-test.cpp
       - manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/mtp-resume-test.cpp
@@ -78,6 +79,16 @@ jobs:
           git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
           git -C .strata-c2-lite-src diff --check
 
+      - name: Apply NemoChonk Tekken v15 serializer parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch=manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/nemochonk-tekken-v15.patch
+          expected=$(sed -n 's/^server_tekken_v15_patch_sha256: //p' manifests/platform/services/llm-gateway/llama-cpp/strata-c2-lite/source.lock)
+          echo "$expected  $patch" | sha256sum -c -
+          git -C .strata-c2-lite-src apply "$GITHUB_WORKSPACE/$patch"
+          git -C .strata-c2-lite-src diff --check
+
       - name: Test cgroup memory accounting
         shell: bash
         run: |
@@ -115,12 +126,19 @@ jobs:
           set -euo pipefail
           python3 -m venv /tmp/strata-test-venv
           /tmp/strata-test-venv/bin/pip install -r .strata-c2-lite-src/terminal/requirements.txt
+          /tmp/strata-test-venv/bin/pip install mistral-common==1.13.1
+          tekken=/tmp/nemochonk-tekken-v15.json
+          curl --fail --location --retry 3 \
+            'https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/resolve/001e8a39c5a0559a4da5683056bcc5547f0a2a18/tekken.json' \
+            --output "$tekken"
+          echo '27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c  /tmp/nemochonk-tekken-v15.json' | sha256sum -c -
           cd .strata-c2-lite-src/terminal
-          /tmp/strata-test-venv/bin/python -m unittest \
+          NEMOCHONK_TEKKEN="$tekken" /tmp/strata-test-venv/bin/python -m unittest \
             serve.test_prometheus \
             serve.test_ncx_disk_cache_metrics \
             serve.test_nemochonk_dialect \
-            serve.test_nemochonk_serve_e2e
+            serve.test_nemochonk_serve_e2e \
+            serve.test_nemochonk_tekken_parity
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
