@@ -21,6 +21,4 @@ spec:
                   topologyKey: kubernetes.io/hostname
       envoyService:
         name: envoy-gateway-internal
-        type: LoadBalancer
-        loadBalancerClass: tailscale
-        externalTrafficPolicy: Local
+        type: ClusterIP
