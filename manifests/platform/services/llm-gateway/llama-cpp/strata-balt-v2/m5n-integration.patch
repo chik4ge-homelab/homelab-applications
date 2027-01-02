@@ -86,10 +86,10 @@ index 0000000..03a20f1
 +}
 diff --git a/engine/src/m5n/m5n_disk_cache.hpp b/engine/src/m5n/m5n_disk_cache.hpp
 new file mode 100644
-index 0000000..ad2d2dc
+index 0000000..b9c3af0
 --- /dev/null
 +++ b/engine/src/m5n/m5n_disk_cache.hpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,204 @@
 +#pragma once
 +#include "m5n_session_file.hpp"
 +#include <algorithm>
@@ -137,6 +137,7 @@ index 0000000..ad2d2dc
 +        SnapshotPrefix prefix;
 +        uint64_t size=0;
 +        std::filesystem::file_time_type modified{};
++        bool usable=true;
 +    };
 +    M5nIdentity id_{};
 +    std::filesystem::path dir_;
@@ -198,6 +199,7 @@ index 0000000..ad2d2dc
 +        DiskMatch best;
 +        if(!enabled()) return best;
 +        for(const auto& e:entries_) {
++            if(!e.usable)continue;
 +            auto m=match_prefix(e.prefix,ids,imgs,cvec,mtp);
 +            if(m.pos>best.pos || (m.pos==best.pos && m.kind==MatchKind::FullLive && best.kind!=MatchKind::FullLive)) {
 +                best=m;best.path=e.path;best.bytes=e.size;
@@ -208,7 +210,22 @@ index 0000000..ad2d2dc
 +    bool load(const DiskMatch& m,M5nSnapshot& snap,std::string& err) {
 +        if(!enabled() || m.path.empty()) return false;
 +        ReadOptions ro{}; ro.dsa_in_pieces=true; uint64_t n=0;
-+        if(!read_snapshot_file(m.path,id_,max_ctx_,snap,n,err,ro)) return false;
++        IoStatus status{};
++        if(!read_snapshot_file(m.path,id_,max_ctx_,snap,n,err,ro,&status)) {
++            // Only a structurally invalid owned cache entry is discarded.
++            // Transient storage / allocation failures must not destroy valid state.
++            if(status.kind==ErrorKind::Invalid) {
++                auto it=std::find_if(entries_.begin(),entries_.end(),[&](const auto& e){return e.path==m.path;});
++                if(it!=entries_.end()) {
++                    std::error_code ec;
++                    if(std::filesystem::remove(it->path,ec) && !ec) {
++                        bytes_-=it->size;
++                        entries_.erase(it);
++                    } else it->usable=false;
++                }
++            }
++            return false;
++        }
 +        // access time is tracked as mtime only on the dedicated snapshot, for LRU across restart
 +        std::error_code ec;
 +        auto now=std::filesystem::file_time_type::clock::now();
@@ -220,7 +237,7 @@ index 0000000..ad2d2dc
 +    bool needs_save(const std::vector<int32_t>& live,const std::vector<vision::ImageSpan>& imgs,
 +                    bool cvec,int32_t next, bool mtp) const {
 +        if(!enabled() || (int64_t)live.size()<min_tokens_) return false;
-+        for(const auto& e:entries_) if(((e.prefix.hdr.flags&kFlagCvecOn)!=0)==cvec &&
++        for(const auto& e:entries_) if(e.usable && ((e.prefix.hdr.flags&kFlagCvecOn)!=0)==cvec &&
 +            vision::safe_common_prefix(live,imgs,e.prefix.live,e.prefix.imgs)==live.size()) {
 +            if(!mtp || (live.size()==e.prefix.live.size()?next==e.prefix.hdr.live_next:
 +                         next>=0 && e.prefix.live[live.size()]==next)) return false;
@@ -678,10 +695,10 @@ index 0000000..b44fb11
 +}
 diff --git a/engine/tests/m5n/m5n_disk_cache_test.cpp b/engine/tests/m5n/m5n_disk_cache_test.cpp
 new file mode 100644
-index 0000000..4452595
+index 0000000..dcb2b53
 --- /dev/null
 +++ b/engine/tests/m5n/m5n_disk_cache_test.cpp
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +#include "m5n_disk_cache.hpp"
 +#include <cassert>
 +#include <filesystem>
@@ -723,6 +740,11 @@ index 0000000..4452595
 +        corrupt.put('x');corrupt.close();
 +        assert(c.find({1,2,3,4,6},{},false,false).pos==4);
 +        assert(!c.load(f,restored,e));
++        assert(c.find({1,2,3,4,6},{},false,false).pos==0);
++        assert(c.needs_save(b.live,b.live_imgs,b.cvec_on(),b.hdr.live_next,false));
++        assert(c.store(b,false,e));
++        auto valid=c.find({1,2,3,4,6},{},false,false);
++        assert(valid.pos==4 && c.load(valid,restored,e) && restored.live==b.live);
 +    }
 +    {
 +        DiskCache c;assert(c.open(root.string(),identity(),256,4096,0,1,e));
