@@ -3,6 +3,9 @@ kind: Gateway
 metadata:
   name: envoy-gateway-internal
   namespace: envoy-gateway
+  annotations:
+    # ExternalDNS publishes the stable TailVIP of the HA service rather than the legacy standalone proxy.
+    external-dns.alpha.kubernetes.io/target: "100.72.111.134"
 spec:
   gatewayClassName: envoy-gateway
   infrastructure:
