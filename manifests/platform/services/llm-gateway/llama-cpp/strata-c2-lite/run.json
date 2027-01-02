@@ -14,8 +14,8 @@
   "max_tokens": 32768,
   "fit_max_tokens": true,
   "parallel": 1,
-  "model_name": "c2-lite",
-  "aliases": ["qwen4-35b-a3b-gsq-rco-iq3_xxs"],
+  "model_name": "Mistral 5 Nano",
+  "aliases": [],
   "mtp": true,
   "reasoning_effort": "high",
   "args": [

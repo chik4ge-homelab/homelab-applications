@@ -6,10 +6,10 @@ for routing compatibility. The current engine is Strata C2-Lite, pinned in
 context, one request slot, MTP disabled, and native NemoChonk vision input using
 the pinned Pixtral companion pack in CPU mode.
 
-The canonical LiteLLM and Pi model ID is `c2-lite`. The former
-`qwen4-35b-a3b-gsq-rco-iq3_xxs` name remains as a compatibility alias in Strata
-and LiteLLM until its external use can be audited. Qwen model and language-head
-files remain on the shared PVC for rollback; this runtime does not load them.
+The canonical Strata, LiteLLM and Pi model ID is `Mistral 5 Nano`. The old
+C2 and Qwen model aliases have been retired after client migration. Qwen model
+and language-head files remain on the shared PVC for rollback; this runtime
+does not load them. The on-demand desktop backend is `Mistral 5 Nano Fast`.
 
 The C2 server's default output allowance is 32,768 tokens. An explicit
 `max_tokens` or `max_completion_tokens` on a request takes precedence. With
@@ -19,7 +19,7 @@ that a 32K completion has been generated end to end. Strata's saved shared
 Chat setting can override the run-config default; the live effective setting
 must be checked after rollout.
 
-Pi is configured for `c2-lite` with text input, a 262,144-token context, and a
+Pi is configured for `Mistral 5 Nano` with text input, a 262,144-token context, and a
 32,768-token output limit; its provider advertises support for reasoning effort.
 Pi's levels map to C2 as `off` → `none`, `minimal`/`low` → `low`,
 `medium`/`high` → `high`, and `xhigh` → `max`. The run-config default remains
