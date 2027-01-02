@@ -1,7 +1,7 @@
 # Rebuild only the native engine used by this deployment. The pinned runtime
 # supplies the terminal environment, CUDA libraries and other Strata engines.
 ARG RUNTIME_IMAGE=ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:e00503f41047d120982d2d892c88b97809c5bdb4d245684c750e6ed0cf5aad65
-FROM nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d AS ncx-build
+FROM nvidia/cuda:13.5.1-devel-ubuntu24.04@sha256:eb219cfc50a7073426a21de46fdd8756394ca71ed115b6a33963536ceb199971 AS ncx-build
 ENV DEBIAN_FRONTEND=noninteractive PATH=/venv/bin:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential ca-certificates git libgomp1 libatomic1 python3 python3-venv \
