@@ -1,6 +1,6 @@
 {
   "defaultProvider": "local-llama",
-  "defaultModel": "c2-lite",
+  "defaultModel": "Mistral 5 Nano",
   "defaultThinkingLevel": "off",
   "quietStartup": true,
   "defaultProjectTrust": "never",

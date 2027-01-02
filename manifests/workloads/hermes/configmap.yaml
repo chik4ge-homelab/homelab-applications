@@ -41,8 +41,8 @@ data:
           },
           "models": [
             {
-              "id": "c2-lite",
-              "name": "C2 Lite 95B A7B",
+              "id": "Mistral 5 Nano",
+              "name": "Mistral 5 Nano",
               "reasoning": true,
               "thinkingLevelMap": {
                 "off": "none",

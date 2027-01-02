@@ -16,7 +16,7 @@ spec:
       annotations:
         checksum/hermes-config: "ba1c675a92c5bff7d06f2d52fccffcc07546a9e6a7b10c396ef255fb602f1c0f"
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
-        config.chik4ge.me/pi-session-affinity: "v1"
+        config.chik4ge.me/pi-session-affinity: "v2"
       labels:
         app.kubernetes.io/name: pi-discord-agent
     spec:
@@ -77,12 +77,19 @@ spec:
             changed = true;
           }
           for (const wanted of desiredModels) {
-            if (wanted.id !== "c2-lite") continue;
-            if (!Array.isArray(wanted.input)) throw new Error("Pi c2-lite input capabilities are missing from the template");
-            const existing = provider.models?.find(model => model.id === wanted.id);
-            if (!existing) throw new Error("Pi c2-lite model is missing from models.json");
-            if (JSON.stringify(existing.input) !== JSON.stringify(wanted.input)) {
+            if (wanted.id !== "Mistral 5 Nano") continue;
+            if (!Array.isArray(wanted.input)) throw new Error("Pi Nano input capabilities are missing from the template");
+            provider.models ??= [];
+            let existing = provider.models.find(model => model.id === wanted.id);
+            if (!existing) {
+              const legacy = provider.models.find(model => ["c2-lite", "qwen4-35b-a3b-gsq-rco-iq3_xxs"].includes(model.id));
+              existing = {...(legacy ?? {}), ...wanted};
+              provider.models.push(existing);
+              changed = true;
+            }
+            if (JSON.stringify(existing.input) !== JSON.stringify(wanted.input) || existing.name !== wanted.name) {
               existing.input = wanted.input;
+              existing.name = wanted.name;
               changed = true;
             }
           }
