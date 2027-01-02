@@ -5,9 +5,13 @@ metadata:
   labels:
     app.kubernetes.io/name: litellm-proxy
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  minReadySeconds: 10
   selector:
     matchLabels:
       app.kubernetes.io/name: litellm-proxy
@@ -17,8 +21,20 @@ spec:
         homelab.chik4ge.me/secret-generation: "3"
       labels:
         app.kubernetes.io/name: litellm-proxy
+        app.kubernetes.io/component: proxy
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 600
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: litellm-proxy
+                    app.kubernetes.io/component: proxy
+                topologyKey: kubernetes.io/hostname
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
