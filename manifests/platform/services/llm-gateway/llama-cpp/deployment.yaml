@@ -33,41 +33,24 @@ spec:
           value: "true"
           effect: PreferNoSchedule
       initContainers:
-        - name: verify-c2-lite-model
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1ea94fb5bcbfb14d06810ff25ab5671f0c11d4984711f1051a11edafc9afa88b
-          imagePullPolicy: IfNotPresent
+        - name: verify-balt-v2-model
+          image: ghcr.io/chik4ge-homelab/strata-balt-v2@sha256:a6c2f2e21639a4bb68bf3163423d2b48d44c592296e3746d329da1b6c9687080
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              set -eu
-              model=/data/Strata-data/models/c2-lite/Contour-C2-Lite-95B-A7B-MTP.gguf
-              test "$(stat -c %s "$model")" = 29397340000
-              echo 'b78eb872bc4002e8dbefcbc2ea44519dfe0117192266f721372f0139f30cc3eb  '"$model" | sha256sum -c -
-              tokenizer=/data/Strata-data/models/c2-lite/tokenizer
-              vision=/data/Strata-data/models/c2-lite/NemoChonk-Nano-95B-A7B-Vision.strata
-              test "$(stat -c %s "$vision")" = 1742110720
-              echo '61441ddcea8bba6e78495407f3e85ce6b2d04b9c15a16012b664d32c4b7259bf  '"$vision" | sha256sum -c -
-              vision_license=/data/Strata-data/models/c2-lite/NemoChonk-Nano-95B-A7B-Vision.LICENSE.md
-              test "$(stat -c %s "$vision_license")" = 3010
-              echo '6fe2ba6703c7530629e338d7e6cbb5e31a3bce8140872798fd75f21f2f70d38b  '"$vision_license" | sha256sum -c -
-              if [ -s "$tokenizer/tokenizer.json" ] && [ -s "$tokenizer/chat_template.jinja" ]; then
-                exit 0
-              fi
-              tmp="${tokenizer}.tmp"
-              rm -rf "$tmp"
-              /opt/strata/terminal/python/bin/python3 -X utf8 -I -B /opt/c2-lite-tools/tokenizer_from_gguf.py "$model" "$tmp"
-              if [ -e "$tokenizer" ]; then
-                echo 'Existing incomplete C2-Lite tokenizer directory; refusing to replace it.' >&2
-                exit 1
-              fi
-              mv "$tmp" "$tokenizer"
+              test -f /models/.balt-v2-verified
+              test -s /models/balt-v2-m/experts.v3.bin
+              test -s /models/balt-v2-shared/m5n-trunk-v2.gguf
+              test -s /models/balt-v2-shared/balt-m-vision-mmproj-q8_0.gguf
+              test -s /models/balt-v2-shared/balt-m-vision-vocab-stub.gguf
+              cp /models/balt-v2-shared/tokenizer/* /tokenizer/
+              cp /etc/balt/chat_template.jinja /tokenizer/chat_template.jinja
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 100m
+              memory: 64Mi
             limits:
-              cpu: "1"
-              memory: 1Gi
+              memory: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -75,74 +58,29 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:
-            - name: qwen-data
-              mountPath: /data
-            - name: c2-lite-tokenizer-tools
-              mountPath: /opt/c2-lite-tools
+            - name: balt-models
+              mountPath: /models
               readOnly: true
-        - name: prepare-c2-demand-cache
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1ea94fb5bcbfb14d06810ff25ab5671f0c11d4984711f1051a11edafc9afa88b
-          imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              set -eu
-              root=/c2-local-cache/llm-gateway/c2-lite-demand-spill
-              dst="$root/conversation-cache"
-              if [ -e "$dst" ]; then
-                if [ ! -d "$dst" ]; then
-                  echo 'Demand checkpoint path exists but is not a directory; refusing to replace it.' >&2
-                  exit 1
-                fi
-              else
-                mkdir -p "$dst"
-              fi
-              echo 'Prepared an empty demand-specific C2 checkpoint directory.'
-          resources:
-            requests:
-              cpu: 250m
-              memory: 256Mi
-              ephemeral-storage: 128Mi
-            limits:
-              cpu: "1"
-              memory: 1Gi
-              ephemeral-storage: 512Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            seccompProfile:
-              type: RuntimeDefault
-          volumeMounts:
-            - name: c2-local-spill-cache
-              mountPath: /c2-local-cache
+            - name: balt-tokenizer
+              mountPath: /tokenizer
+            - name: balt-run
+              mountPath: /etc/balt
+              readOnly: true
       containers:
-        - name: strata-c2-lite
-          image: ghcr.io/chik4ge-homelab/strata-c2-lite@sha256:1ea94fb5bcbfb14d06810ff25ab5671f0c11d4984711f1051a11edafc9afa88b
+        - name: strata-balt-v2
+          image: ghcr.io/chik4ge-homelab/strata-balt-v2@sha256:a6c2f2e21639a4bb68bf3163423d2b48d44c592296e3746d329da1b6c9687080
           imagePullPolicy: IfNotPresent
-          command:
-            - /opt/strata/terminal/python/bin/python3
           args:
-            - -X
-            - utf8
-            - -I
-            - -B
-            - /opt/strata/terminal/serve/server.py
             - --engine
             - strata
             - --config
-            - /etc/c2-lite/run.json
+            - /etc/balt/run.json
             - --host
             - 0.0.0.0
             - --port
             - "8000"
-            - --shutdown-timeout
-            - "120"
             - --strict-model
-            - --offline
           env:
-            - name: NCXV_THREADS
-              value: "4"
             - name: API_KEY
               valueFrom:
                 secretKeyRef:
@@ -157,14 +95,14 @@ spec:
             - name: llama-http
               containerPort: 8000
           volumeMounts:
-            - name: qwen-data
-              mountPath: /data
-            - name: c2-local-spill-cache
-              mountPath: /c2-local-cache
-              subPath: llm-gateway/c2-lite-demand-spill
-            - name: c2-lite-run
-              mountPath: /etc/c2-lite/run.json
-              subPath: run.json
+            - name: balt-models
+              mountPath: /models
+              readOnly: true
+            - name: balt-run
+              mountPath: /etc/balt
+              readOnly: true
+            - name: balt-tokenizer
+              mountPath: /tokenizer
               readOnly: true
           resources:
             requests:
@@ -186,11 +124,11 @@ spec:
             tcpSocket:
               port: llama-http
             periodSeconds: 10
-            failureThreshold: 720
+            failureThreshold: 180
           readinessProbe:
             exec:
               command:
-                - /opt/strata/terminal/python/bin/python3
+                - /opt/venv/bin/python
                 - -c
                 - 'import os, urllib.request; r=urllib.request.Request("http://127.0.0.1:8000/health", headers={"Authorization": "Bearer "+os.environ["API_KEY"]}); urllib.request.urlopen(r, timeout=5).read()'
             periodSeconds: 10
@@ -202,15 +140,12 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 6
       volumes:
-        - name: qwen-data
+        - name: balt-models
           persistentVolumeClaim:
-            claimName: qwen4-strata-online-cache
-        - name: c2-local-spill-cache
-          persistentVolumeClaim:
-            claimName: c2-lite-local-cache
-        - name: c2-lite-run
+            claimName: balt-v2-model-cache
+        - name: balt-run
           configMap:
-            name: c2-lite-run-config
-        - name: c2-lite-tokenizer-tools
-          configMap:
-            name: c2-lite-tokenizer-tools
+            name: balt-v2-run
+        - name: balt-tokenizer
+          emptyDir:
+            sizeLimit: 32Mi
