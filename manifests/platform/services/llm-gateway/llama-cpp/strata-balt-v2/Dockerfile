@@ -1,6 +1,6 @@
 # Native FITQ engine source is public as of Sync-Strata v0.3.1.
 # Build only the Mistral 5 Nano binary; pin the release server and vision helper.
-FROM nvidia/cuda:13.2.0-devel-ubuntu24.04@sha256:f9492f2eea77fbc3d0c14fa8738f35946b42da72917bf5959d284ca39b4f209a AS build
+FROM nvidia/cuda:13.5.1-devel-ubuntu24.04@sha256:eb219cfc50a7073426a21de46fdd8756394ca71ed115b6a33963536ceb199971 AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates libatomic1 && rm -rf /var/lib/apt/lists/*
@@ -23,7 +23,7 @@ RUN set -eux; git apply --check /tmp/m5n-integration.patch; git apply /tmp/m5n-i
       -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_LING32=OFF -DSTRATA_GEOMETRY=q4_lite '-DCMAKE_CUDA_ARCHITECTURES=86;120'; \
     cmake --build build --target strata-m5n -j2; test -x build/strata-m5n
 
-FROM nvidia/cuda:13.2.0-runtime-ubuntu24.04@sha256:7fada70c5ed1b85cb3c15b53f51300fdacff1c31466a20e4f2b29ad952fd63a2
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04@sha256:3cc4d3a61405857af7a8454514808b8b7b54ff5382a0aeab99eeabe1b2512b5e
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PATH=/opt/venv/bin:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates curl unzip patch && rm -rf /var/lib/apt/lists/*
 RUN set -eux; mkdir -p /runtime/engine /runtime/serve; cd /tmp; \
