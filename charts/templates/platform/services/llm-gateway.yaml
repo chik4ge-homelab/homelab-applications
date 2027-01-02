@@ -12,9 +12,17 @@ spec:
   destination:
     server: {{ .Values.spec.destination.server }}
     namespace: llm-gateway
+  ignoreDifferences:
+    - group: ""
+      kind: Service
+      name: mistral-fast-egress
+      namespace: llm-gateway
+      jsonPointers:
+        - /spec/externalName
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      - RespectIgnoreDifferences=true
