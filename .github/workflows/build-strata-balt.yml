@@ -1,0 +1,27 @@
+name: Build pinned Sync-Strata Balt v2 runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/balt-resident-stage]
+    paths:
+      - .github/workflows/build-strata-balt.yml
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-balt-v2/Dockerfile
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: manifests/platform/services/llm-gateway/llama-cpp/strata-balt-v2
+          push: true
+          tags: ghcr.io/chik4ge-homelab/strata-balt-v2:${{ github.sha }}
