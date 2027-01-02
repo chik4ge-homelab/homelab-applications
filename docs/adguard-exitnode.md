@@ -23,7 +23,7 @@ external Gateway or Cloudflare Tunnel. AdGuard's own `admin` login is also
 required.
 
 The existing DNS pattern is visible in public DNS: `home.chik4ge.me` currently
-resolves to the internal Gateway's Tailscale address `100.126.37.53`. The new
+resolves to the internal Gateway's Tailscale address `100.72.111.134`. The new
 hostname follows the same ExternalDNS route behavior, so its DNS name may also
 be publicly resolvable to that Tailscale address. The address and route are
 reachable only from the tailnet; the dashboard is not published through a
