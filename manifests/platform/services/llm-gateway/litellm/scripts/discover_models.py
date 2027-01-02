@@ -8,6 +8,7 @@ import urllib.request
 
 UPSTREAM_MODELS_URL = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1/models"
 UPSTREAM_MODEL_ID = "c2-lite"
+DISPLAY_MODEL_ALIAS = "Mistral 5 Nano"
 LEGACY_MODEL_ALIAS = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
 UPSTREAM_API_BASE = "http://llama-cpp-api.llm-gateway.svc.cluster.local:8000/v1"
 JULIA_API_BASE = "http://julia-systemone-api.llm-gateway.svc.cluster.local:8080/v1"
@@ -39,7 +40,7 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
             ]
             if UPSTREAM_MODEL_ID in model_ids:
                 # Keep the previous external name working until LiteLLM usage can be audited.
-                return [UPSTREAM_MODEL_ID, LEGACY_MODEL_ALIAS]
+                return [DISPLAY_MODEL_ALIAS, UPSTREAM_MODEL_ID, LEGACY_MODEL_ALIAS]
         except (OSError, ValueError, urllib.error.URLError):
             pass
         time.sleep(3)
@@ -54,6 +55,7 @@ def discover_models(*, timeout_seconds: int = 600, allow_empty: bool = False) ->
 
 
 def build_config(model_ids: list[str]) -> dict:
+    model_ids = list(dict.fromkeys([DISPLAY_MODEL_ALIAS, *model_ids]))
     model_list = [
         {
             "model_name": model_id,

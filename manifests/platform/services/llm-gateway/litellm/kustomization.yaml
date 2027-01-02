@@ -9,6 +9,7 @@ resources:
   - object-store.yaml
   - networkpolicy.yaml
   - image-generation-networkpolicy.yaml
+  - mistral-fast-egress.yaml
   - bootstrap-job.yaml
   - lifecycle-cronjob.yaml
 
