@@ -30,3 +30,7 @@ configMapGenerator:
       - download.sh=strata-balt-v2/download.sh
       - balt-v2-m.SHA256SUMS=strata-balt-v2/balt-v2-m.SHA256SUMS
       - balt-v2-shared.SHA256SUMS=strata-balt-v2/balt-v2-shared.SHA256SUMS
+  - name: balt-v2-run
+    files:
+      - run.json=strata-balt-v2/run.json
+      - chat_template.jinja=strata-balt-v2/chat_template.jinja
