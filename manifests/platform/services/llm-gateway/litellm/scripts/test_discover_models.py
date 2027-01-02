@@ -5,6 +5,7 @@ from io import BytesIO
 from unittest.mock import patch
 
 from discover_models import (
+    DISPLAY_MODEL_ALIAS,
     LEGACY_MODEL_ALIAS,
     MAX_OUTPUT_TOKENS,
     UPSTREAM_MODEL_ID,
@@ -21,16 +22,16 @@ class LiteLLMModelConfig(unittest.TestCase):
 
     def test_c2_canonical_id_and_legacy_alias_share_the_c2_backend(self):
         config = build_config([UPSTREAM_MODEL_ID, LEGACY_MODEL_ALIAS])
-        models = config["model_list"][:2]
+        models = config["model_list"][:3]
 
-        self.assertEqual([item["model_name"] for item in models], ["c2-lite", LEGACY_MODEL_ALIAS])
+        self.assertEqual([item["model_name"] for item in models], [DISPLAY_MODEL_ALIAS, "c2-lite", LEGACY_MODEL_ALIAS])
         self.assertEqual(
             [item["litellm_params"]["model"] for item in models],
-            ["openai/c2-lite", "openai/c2-lite"],
+            ["openai/c2-lite"] * 3,
         )
         self.assertEqual(
             [item["model_info"]["max_output_tokens"] for item in models],
-            [MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS],
+            [MAX_OUTPUT_TOKENS] * 3,
         )
         self.assertTrue(all(item["model_info"]["supports_vision"] for item in models))
         self.assertEqual(MAX_OUTPUT_TOKENS, 32768)
@@ -40,7 +41,7 @@ class LiteLLMModelConfig(unittest.TestCase):
         with patch.dict(os.environ, {"STRATA_API_KEY": "test-key"}), patch(
             "discover_models.urllib.request.urlopen", return_value=payload
         ):
-            self.assertEqual(discover_models(timeout_seconds=1), ["c2-lite", LEGACY_MODEL_ALIAS])
+            self.assertEqual(discover_models(timeout_seconds=1), [DISPLAY_MODEL_ALIAS, "c2-lite", LEGACY_MODEL_ALIAS])
 
 
 if __name__ == "__main__":
