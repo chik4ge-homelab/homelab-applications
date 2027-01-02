@@ -1,6 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - balt-v2-model-pvc.yaml
+  - balt-v2-model-download-job.yaml
   - c2-lite-model-download-job.yaml
   - c2-lite-vision-download-job.yaml
   - c2-lite-local-cache-pv.yaml
@@ -23,3 +25,8 @@ configMapGenerator:
   - name: c2-lite-tokenizer-tools
     files:
       - tokenizer_from_gguf.py=strata-c2-lite/tokenizer_from_gguf.py
+  - name: balt-v2-model-download
+    files:
+      - download.sh=strata-balt-v2/download.sh
+      - balt-v2-m.SHA256SUMS=strata-balt-v2/balt-v2-m.SHA256SUMS
+      - balt-v2-shared.SHA256SUMS=strata-balt-v2/balt-v2-shared.SHA256SUMS
