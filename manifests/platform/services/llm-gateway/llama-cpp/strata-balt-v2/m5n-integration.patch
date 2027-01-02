@@ -1,0 +1,807 @@
+diff --git a/engine/src/m5n/m5n_cgroup_memory.hpp b/engine/src/m5n/m5n_cgroup_memory.hpp
+new file mode 100644
+index 0000000..03a20f1
+--- /dev/null
++++ b/engine/src/m5n/m5n_cgroup_memory.hpp
+@@ -0,0 +1,80 @@
++#pragma once
++// Size caches against the actual cgroup v2 ceiling, not host MemTotal.
++// Treat shmem as non-reclaimable, as in the local AntChonk integration.
++#include <algorithm>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <optional>
++#include <string>
++
++namespace strata::m5n::sfile {
++struct CgroupMemoryStat {
++    uint64_t file = 0, shmem = 0, inactive_file = 0;
++    bool have_file = false, have_shmem = false, have_inactive_file = false;
++};
++inline uint64_t cgroup_available(uint64_t limit, uint64_t current, CgroupMemoryStat s) noexcept {
++    const uint64_t reclaim = s.have_file && s.have_shmem
++        ? (s.file > s.shmem ? s.file - s.shmem : 0)
++        : (s.have_inactive_file ? s.inactive_file : 0);
++    const uint64_t used = current - std::min(current, reclaim);
++    return limit > used ? limit - used : 0;
++}
++struct CgroupMemory {
++    std::optional<uint64_t> limit, available;
++};
++inline CgroupMemory cgroup_memory_v2(const std::filesystem::path& root,
++                                    std::filesystem::path group) {
++    CgroupMemory out;
++    if (group.empty() || group.is_absolute() || group.lexically_normal() != group) return out;
++    for (const auto& part : group) if (part == "..") return out;
++    auto merge_min = [](std::optional<uint64_t>& x, uint64_t n){ if (!x || n < *x) x = n; };
++    for (auto dir = root / group;; dir = dir.parent_path()) {
++        std::ifstream maxf(dir / "memory.max");
++        std::string max;
++        if (maxf >> max && max != "max") {
++            try {
++                size_t end = 0;
++                const auto limit = std::stoull(max, &end);
++                if (end == max.size() && limit > 0) {
++                    merge_min(out.limit, limit);
++                    uint64_t current = 0;
++                    std::ifstream cf(dir / "memory.current");
++                    if (cf >> current) {
++                        CgroupMemoryStat st;
++                        std::ifstream f(dir / "memory.stat");
++                        std::string key; uint64_t value;
++                        while (f >> key >> value) {
++                            if (key == "file") { st.file=value; st.have_file=true; }
++                            else if (key == "shmem") { st.shmem=value; st.have_shmem=true; }
++                            else if (key == "inactive_file") { st.inactive_file=value; st.have_inactive_file=true; }
++                        }
++                        merge_min(out.available, cgroup_available(limit, current, st));
++                    }
++                }
++            } catch (const std::exception&) {}
++        }
++        if (dir == root || dir == root.parent_path()) break;
++    }
++    return out;
++}
++inline CgroupMemory current_cgroup_memory() noexcept {
++#if defined(__linux__)
++    try {
++        std::ifstream f("/proc/self/cgroup");
++        std::string line;
++        while (std::getline(f,line)) {
++            if (line.rfind("0::/",0)!=0) continue;
++            const std::filesystem::path root("/sys/fs/cgroup");
++            std::string relative = line.substr(4);
++            // In a private cgroup namespace the mount can be the actual limit root.
++            if (relative.empty()) relative = ".";
++            auto out = cgroup_memory_v2(root, relative);
++            if (!out.limit) out = cgroup_memory_v2(root, ".");
++            return out;
++        }
++    } catch (const std::exception&) {}
++#endif
++    return {};
++}
++}
+diff --git a/engine/src/m5n/m5n_disk_cache.hpp b/engine/src/m5n/m5n_disk_cache.hpp
+new file mode 100644
+index 0000000..b9c3af0
+--- /dev/null
++++ b/engine/src/m5n/m5n_disk_cache.hpp
+@@ -0,0 +1,204 @@
++#pragma once
++#include "m5n_session_file.hpp"
++#include <algorithm>
++#include <chrono>
++#include <filesystem>
++#include <optional>
++#include <system_error>
++#if !defined(_WIN32)
++#include <fcntl.h>
++#include <sys/file.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
++namespace strata::m5n::sfile {
++using MatchKind = RamSlotCache::MatchKind;
++struct DiskMatch { MatchKind kind = MatchKind::None; int64_t pos = 0; std::string path; uint64_t bytes=0; };
++inline DiskMatch match_prefix(const SnapshotPrefix& x, const std::vector<int32_t>& ids,
++                             const std::vector<vision::ImageSpan>& imgs, bool cvec, bool mtp) {
++    DiskMatch best;
++    const auto& h = x.hdr;
++    if (((h.flags & kFlagCvecOn) != 0) != cvec) return best;
++    const auto common = vision::safe_common_prefix(x.live,x.imgs,ids,imgs);
++    const auto n = (int64_t)ids.size();
++    auto image_at = [&](int64_t p) { return std::any_of(imgs.begin(),imgs.end(),[&](const auto& s){
++        return p>=s.first_pos && p<=s.last_pos; }); };
++    auto usable = [&](int64_t p, int64_t mp) {
++        return p > 0 && p < n && common >= (size_t)p+(mtp?1u:0u) && (!mtp || (mp==p && !image_at(p)));
++    };
++    if (h.pos>0 && h.pos<n && common==x.live.size() &&
++        (!mtp || (h.mtp_pos==h.pos && h.live_next>=0 && ids[(size_t)h.pos]==h.live_next && !image_at(h.pos))))
++        return {MatchKind::FullLive,h.pos,{}};
++    if ((h.flags&kFlagHasTurn) && usable(h.turn_pos,h.turn_mtp_pos))
++        best={MatchKind::BorrowTurn,h.turn_pos,{}};
++    if ((h.flags&kFlagHasPin) && usable(h.pin_pos,h.pin_mtp_pos) && h.pin_pos>best.pos)
++        best={MatchKind::BorrowPin,h.pin_pos,{}};
++    return best;
++}
++// Only native M5NS snapshots under a private, exclusively locked directory.
++// The index is reconstructed from bounded prefix metadata; the selected file
++// is fully validated, including payload hash, before its KV can be restored.
++class DiskCache {
++    struct Entry {
++        std::string path;
++        SnapshotPrefix prefix;
++        uint64_t size=0;
++        std::filesystem::file_time_type modified{};
++        bool usable=true;
++    };
++    M5nIdentity id_{};
++    std::filesystem::path dir_;
++    int64_t max_ctx_=0, min_tokens_=1024;
++    uint64_t cap_=0, floor_=0;
++    std::vector<Entry> entries_;
++    uint64_t bytes_=0, reserved_=0, seq_=0;
++    int lock_=-1;
++public:
++    DiskCache()=default;
++    DiskCache(const DiskCache&)=delete;
++    DiskCache& operator=(const DiskCache&)=delete;
++    ~DiskCache(){
++#if !defined(_WIN32)
++        if(lock_>=0) ::close(lock_);
++#endif
++    }
++    bool enabled() const noexcept { return lock_>=0 && cap_>0; }
++    uint64_t bytes() const noexcept { return bytes_; }
++    size_t count() const noexcept { return entries_.size(); }
++    bool open(const std::string& dir, const M5nIdentity& id, int64_t max_ctx,
++              uint64_t cap, uint64_t floor, int64_t min_tokens,std::string& err) {
++#if defined(_WIN32)
++        return err="automatic SSD cache is Linux-only",false;
++#else
++        if(dir.empty() || !cap || max_ctx<=0 || min_tokens<=0) return err="invalid cache configuration",false;
++        dir_=dir; id_=id; max_ctx_=max_ctx; cap_=cap; floor_=floor; min_tokens_=min_tokens;
++        std::error_code ec;
++        if(!std::filesystem::exists(dir_,ec)) {
++            if(::mkdir(dir_.c_str(),0700)!=0) return err="cannot create private cache directory",false;
++        }
++        struct stat st{};
++        if(::lstat(dir_.c_str(),&st)!=0 || !S_ISDIR(st.st_mode) || st.st_uid!=::geteuid() || (st.st_mode&077)!=0)
++            return err="cache directory must be owner-only 0700, not a symlink",false;
++        lock_=::open((dir_/".lock").c_str(),O_CREAT|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600);
++        if(lock_<0 || ::flock(lock_,LOCK_EX|LOCK_NB)!=0) {
++            if(lock_>=0) ::close(lock_);
++            lock_=-1; return err="cache directory already in use or lock unavailable",false;
++        }
++        for(std::filesystem::directory_iterator it(dir_,ec),end; !ec && it!=end; it.increment(ec)) {
++            auto p=it->path();
++            if(p.extension()!=".m5ns" || p.filename().string().rfind("cache-",0)!=0) continue;
++            struct stat fs{};
++            if(::lstat(p.c_str(),&fs)!=0 || !S_ISREG(fs.st_mode) || fs.st_nlink!=1 || fs.st_uid!=::geteuid()) continue;
++            uint64_t size=(uint64_t)fs.st_size;
++            SnapshotPrefix prefix; std::string why;
++            if(!read_snapshot_prefix(p.string(),id_,max_ctx_,prefix,why)) { reserved_+=size; continue; } // leave incompatible data intact but account for it
++            auto modified=it->last_write_time(ec);
++            if(ec) break;
++            entries_.push_back({p.string(),std::move(prefix),size,modified});
++            bytes_+=size;
++        }
++        if(ec){::close(lock_); lock_=-1; return err="cannot enumerate cache directory",false;}
++        return true;
++#endif
++    }
++    DiskMatch find(const std::vector<int32_t>& ids,const std::vector<vision::ImageSpan>& imgs,
++                   bool cvec,bool mtp) const {
++        DiskMatch best;
++        if(!enabled()) return best;
++        for(const auto& e:entries_) {
++            if(!e.usable)continue;
++            auto m=match_prefix(e.prefix,ids,imgs,cvec,mtp);
++            if(m.pos>best.pos || (m.pos==best.pos && m.kind==MatchKind::FullLive && best.kind!=MatchKind::FullLive)) {
++                best=m;best.path=e.path;best.bytes=e.size;
++            }
++        }
++        return best;
++    }
++    bool load(const DiskMatch& m,M5nSnapshot& snap,std::string& err) {
++        if(!enabled() || m.path.empty()) return false;
++        ReadOptions ro{}; ro.dsa_in_pieces=true; uint64_t n=0;
++        IoStatus status{};
++        if(!read_snapshot_file(m.path,id_,max_ctx_,snap,n,err,ro,&status)) {
++            // Only a structurally invalid owned cache entry is discarded.
++            // Transient storage / allocation failures must not destroy valid state.
++            if(status.kind==ErrorKind::Invalid) {
++                auto it=std::find_if(entries_.begin(),entries_.end(),[&](const auto& e){return e.path==m.path;});
++                if(it!=entries_.end()) {
++                    std::error_code ec;
++                    if(std::filesystem::remove(it->path,ec) && !ec) {
++                        bytes_-=it->size;
++                        entries_.erase(it);
++                    } else it->usable=false;
++                }
++            }
++            return false;
++        }
++        // access time is tracked as mtime only on the dedicated snapshot, for LRU across restart
++        std::error_code ec;
++        auto now=std::filesystem::file_time_type::clock::now();
++        std::filesystem::last_write_time(m.path,now,ec);
++        if(!ec) for(auto& e:entries_) if(e.path==m.path) e.modified=now;
++        return true;
++    }
++    // Same complete token/image lineage: keep the latest point, never replace a fork.
++    bool needs_save(const std::vector<int32_t>& live,const std::vector<vision::ImageSpan>& imgs,
++                    bool cvec,int32_t next, bool mtp) const {
++        if(!enabled() || (int64_t)live.size()<min_tokens_) return false;
++        for(const auto& e:entries_) if(e.usable && ((e.prefix.hdr.flags&kFlagCvecOn)!=0)==cvec &&
++            vision::safe_common_prefix(live,imgs,e.prefix.live,e.prefix.imgs)==live.size()) {
++            if(!mtp || (live.size()==e.prefix.live.size()?next==e.prefix.hdr.live_next:
++                         next>=0 && e.prefix.live[live.size()]==next)) return false;
++        }
++        return true;
++    }
++    bool store(const M5nSnapshot& snap,bool mtp,std::string& err) {
++        if(!needs_save(snap.live,snap.live_imgs,snap.cvec_on(),snap.hdr.live_next,mtp)) return true;
++        M5nHeader h=snap.hdr; h.n_imgs=(uint32_t)snap.live_imgs.size(); h.imgs_bytes=compute_imgs_bytes(snap.live_imgs);
++        uint64_t payload=0;
++        if(!compute_payload_bytes(h,payload) || payload>UINT64_MAX-kHeaderBytes-kTrailerBytes)
++            return err="invalid disk snapshot size",false;
++        uint64_t size=payload+kHeaderBytes+kTrailerBytes;
++        if(reserved_>=cap_ || size>cap_-reserved_) return err="snapshot exceeds disk cache capacity",false;
++        std::vector<std::string> superseded;
++        uint64_t credit=0;
++        for(const auto& e:entries_) if(((e.prefix.hdr.flags&kFlagCvecOn)!=0)==snap.cvec_on() &&
++            vision::safe_common_prefix(e.prefix.live,e.prefix.imgs,snap.live,snap.live_imgs)==e.prefix.live.size() &&
++            (!mtp || (e.prefix.live.size()==snap.live.size()?e.prefix.hdr.live_next==snap.hdr.live_next:
++                       e.prefix.hdr.live_next>=0 && snap.live[e.prefix.live.size()]==e.prefix.hdr.live_next))) {
++            superseded.push_back(e.path);credit+=e.size;
++        }
++        auto remove_entry=[&](const std::string& path){
++            auto it=std::find_if(entries_.begin(),entries_.end(),[&](const auto& e){return e.path==path;});
++            if(it==entries_.end())return false;
++            std::error_code ec;
++            if(!std::filesystem::remove(it->path,ec) || ec)return false;
++            bytes_-=it->size; entries_.erase(it);return true;
++        };
++        while(bytes_-credit>cap_-reserved_-size) {
++            auto oldest=entries_.end();
++            for(auto it=entries_.begin();it!=entries_.end();++it) {
++                if(std::find(superseded.begin(),superseded.end(),it->path)!=superseded.end())continue;
++                if(oldest==entries_.end() || it->modified<oldest->modified)oldest=it;
++            }
++            if(oldest==entries_.end())return err="disk cache budget exhausted",false;
++            std::string path=oldest->path;
++            if(!remove_entry(path))return err="cannot evict owned disk snapshot",false;
++        }
++        const auto stamp=std::chrono::system_clock::now().time_since_epoch().count();
++        const auto path=(dir_/("cache-"+std::to_string(stamp)+"-"+std::to_string(++seq_)+".m5ns")).string();
++        WriteOptions wo{}; wo.min_free_bytes=floor_;wo.durable=true;
++        uint64_t written=0;
++        if(!write_snapshot_file(path,snap,written,err,wo))return false;
++        SnapshotPrefix prefix;
++        if(!read_snapshot_prefix(path,id_,max_ctx_,prefix,err))return false;
++        entries_.push_back({path,std::move(prefix),written,std::filesystem::file_time_type::clock::now()});
++        bytes_+=written;
++        // Drop only proven old versions, and only AFTER publishing the replacement.
++        bool success=true;
++        for(const auto& old:superseded) if(!remove_entry(old))success=false;
++        if(!success)err="published but could not remove superseded disk snapshot";
++        return success;
++    }
++};
++}
+diff --git a/engine/src/m5n/m5n_main.cpp b/engine/src/m5n/m5n_main.cpp
+index 44a456d..1d4346f 100644
+--- a/engine/src/m5n/m5n_main.cpp
++++ b/engine/src/m5n/m5n_main.cpp
+@@ -18,6 +18,7 @@
+ // Test switches (not for serve): --dump-logits FILE writes, for every emitted token, the fp32 logits row it was chosen
+ // from (FILE) and "request index position token" (FILE.idx); --prompt-window N reads prompts N tokens a step.
+ #include "m5n_session.hpp"
++#include "m5n_disk_cache.hpp"
+ #include "m5n_budget.hpp"
+ #include "m5n_fastpath_ledger.hpp"
+ #include "m5n_alloc_env.hpp"
+@@ -1199,6 +1200,65 @@ int main(int argc, char** argv) {
+     std::vector<int32_t> live;   // the tokens whose state the session holds (live.size() == S.pos())
+     std::vector<vision::ImageSpan> live_imgs;   // image spans baked into `live` (for img_keys prefix cache safety)
+     bool live_no_park = false;   // beta.5.3 E3-B53-2a: true after ckpt=0 warmup/ephemeral request (skip park_live_ram)
++    // Opt-in disk continuation cache. Dedicated native M5NS directory; no
++    // compatibility with C2's different snapshot representation is claimed.
++    sfile::DiskCache disk_cache;
++    auto disk_setting = [](const char* name, int64_t fallback, int64_t hi) {
++        const auto raw=allocenv::get(name);
++        if(raw.empty())return fallback;
++        char* end=nullptr;const auto n=std::strtoll(raw.c_str(),&end,10);
++        return end && *end==0 && n>=0 && n<=hi ? (int64_t)n : fallback;
++    };
++    const auto disk_dir=allocenv::get("STRATA_M5N_CONV_DISK_DIR");
++    const auto disk_mib=disk_setting("STRATA_M5N_CONV_DISK_MIB",0,1048576);
++    const auto disk_min_tokens=disk_setting("STRATA_M5N_CONV_DISK_MIN_TOKENS",1024,o.max_ctx);
++    const auto disk_interval=disk_setting("STRATA_M5N_CONV_DISK_CHECKPOINT_S",120,86400);
++    if(!disk_dir.empty() && disk_mib>0) {
++        sfile::M5nIdentity did;std::string why;
++        if(!S.session_identity(did,why) ||
++           !disk_cache.open(disk_dir,did,o.max_ctx,(uint64_t)disk_mib<<20,
++                  (uint64_t)disk_setting("STRATA_M5N_CONV_DISK_MIN_FREE_MIB",4096,1048576)<<20,
++                  std::max<int64_t>(1,disk_min_tokens),why))
++            std::fprintf(stderr,"strata-m5n: disk cache disabled: %s\n",why.c_str());
++        else std::fprintf(stderr,"strata-m5n: disk cache ready: entries=%zu bytes=%llu cap_mib=%lld\n",
++               disk_cache.count(),(unsigned long long)disk_cache.bytes(),(long long)disk_mib);
++    }
++    double last_disk_attempt=now_s();
++    auto store_parked_disk = [&](const sfile::M5nSnapshot& snap) {
++        if(!disk_cache.needs_save(snap.live,snap.live_imgs,snap.cvec_on(),snap.hdr.live_next,S.has_mtp()))return;
++        std::string why;const double start=now_s();
++        try {
++            if(!disk_cache.store(snap,S.has_mtp(),why)) {
++                std::fprintf(stderr,"strata-m5n: disk cache spill skipped: %s\n",why.c_str()); return;
++            }
++            std::fprintf(stderr,"strata-m5n: disk cache spilled %zu tokens (%.1f ms); entries=%zu bytes=%llu\n",
++                snap.live.size(),(now_s()-start)*1000,disk_cache.count(),(unsigned long long)disk_cache.bytes());
++        } catch (...) { std::fprintf(stderr,"strata-m5n: disk cache spill failed\n"); }
++    };
++    if(disk_cache.enabled()) ram_cache.set_eviction_sink(store_parked_disk);
++    auto save_live_disk = [&] {
++        if(!disk_cache.enabled() || live_no_park || S.vision_lent() || live.empty() ||
++           S.pos()!=(int64_t)live.size() ||
++           !disk_cache.needs_save(live,live_imgs,S.cvec_active(),live_next,S.has_mtp()))return;
++        last_disk_attempt=now_s();
++        // Prevent a speculative snapshot allocation from OOMing a constrained
++        // container. FP8/non-tier2 snapshots can stream DSA rows in pieces.
++        const auto available=sfile::available_host_ram_bytes();
++        const uint64_t est=S.estimate_snapshot_bytes(S.pos(),true);
++        const uint64_t floor=512ull<<20;
++        // Conservative for all layouts, even where piecewise capture needs less.
++        if(available && (available<floor || est>available-floor)) {
++            std::fprintf(stderr,"strata-m5n: disk cache save skipped (RAM headroom)\n"); return;
++        }
++        sfile::M5nSnapshot snapshot;std::string why;
++        const double start=now_s();
++        if(!S.capture_snapshot(snapshot,live,live_imgs,live_next,why,true) ||
++           !disk_cache.store(snapshot,S.has_mtp(),why)) {
++            std::fprintf(stderr,"strata-m5n: disk cache save skipped: %s\n",why.c_str()); return;
++        }
++        std::fprintf(stderr,"strata-m5n: disk cache saved %zu tokens (%.1f ms); entries=%zu bytes=%llu\n",
++           live.size(),(now_s()-start)*1000,disk_cache.count(),(unsigned long long)disk_cache.bytes());
++    };
+     std::vector<float> row((size_t) V);
+     // Benchmark-only: allow normal serving followed by full-logit checks in
+     // the same loaded process. A request before the threshold also retains
+@@ -1351,7 +1411,7 @@ int main(int argc, char** argv) {
+         S.set_idle(true);    // Cold-Guard Pillar 1: instant atomic idle resume while waiting on stdin
+         const bool got = in.next(line);
+         S.set_idle(false);   // Cold-Guard Pillar 1: instant < 10 us pause of keep-warm + startup warmer!
+-        if (!got || line == "QUIT") break;
++        if (!got || line == "QUIT") { ram_cache.flush_auto(); save_live_disk(); break; }
+         if (line.empty()) continue;
+         if (vision::is_lend_cmd(line)) {
+             int64_t want_mib = 0;
+@@ -1657,7 +1717,10 @@ int main(int argc, char** argv) {
+                    (!S.has_mtp() || !req_img.has_image_at(p));
+         };
+         auto park_live_ram = [&](uint64_t incoming_credit_bytes = 0) {
+-            if (live_no_park || !ram_cache.enabled() || live.empty() || S.pos() != (int64_t) live.size()) return;
++            if (live_no_park || live.empty() || S.pos() != (int64_t) live.size()) return;
++            const bool persist = !q.score && common < live.size();
++            auto fallback = [&] { if(persist)save_live_disk(); };
++            if(!ram_cache.enabled()) { fallback(); return; }
+             const uint64_t est = S.estimate_snapshot_bytes(S.pos(), true);
+             const uint64_t min_free_b = (uint64_t) std::max<int64_t>(0, conv_cache_min_free_mib) << 20;
+             uint64_t avail_raw = sfile::available_host_ram_bytes();
+@@ -1689,7 +1752,7 @@ int main(int argc, char** argv) {
+                     std::fprintf(stderr, "strata-m5n: conversation cache: skip parking (physical RAM admission refused: need %.1f MiB + %lld MiB floor, avail %.1f MiB)\n",
+                                  est / 1048576.0, (long long) conv_cache_min_free_mib, avail0 / 1048576.0);
+                 std::fflush(stderr);
+-                return;
++                fallback(); return;
+             }
+             const double tp0 = now_s();
+             sfile::M5nSnapshot snap;
+@@ -1700,7 +1763,7 @@ int main(int argc, char** argv) {
+                 else
+                     std::fprintf(stderr, "strata-m5n: conversation cache: skip parking (%s)\n", perr.c_str());
+                 std::fflush(stderr);
+-                return;
++                fallback(); return;
+             }
+             const uint64_t avail_post_raw = sfile::available_host_ram_bytes();
+             const uint64_t avail_post = (avail_post_raw > 0)
+@@ -1717,6 +1780,7 @@ int main(int argc, char** argv) {
+             else if (rep.skip == sfile::RamSlotCache::ParkSkip::RamAfterCapture)
+                 std::fprintf(stderr, "strata-m5n: conversation cache: skip parking (below RAM floor after capture: avail %.1f MiB < %lld MiB)\n",
+                              rep.avail_ram_bytes / 1048576.0, (long long) conv_cache_min_free_mib);
++            if (!rep.parked && persist) store_parked_disk(snap);
+             std::fflush(stderr);
+         };
+         bool pin_back = false;   // the pin: this request goes back to the snapshot
+@@ -1733,9 +1797,45 @@ int main(int argc, char** argv) {
+             ? ram_cache.find_best_match(q.ids, req_img.spans, want_cvec, S.has_mtp())
+             : sfile::RamSlotCache::Match{};
+ 
+-        if (live_full_ok) {
++        const sfile::DiskMatch dm = (!live_full_ok && !q.score && disk_cache.enabled())
++            ? disk_cache.find(q.ids,req_img.spans,want_cvec,S.has_mtp()) : sfile::DiskMatch{};
++        const int64_t other_match=std::max<int64_t>({rm.match_pos,live_turn_ok?turn:0,live_pin_ok?S.pin_pos():0});
++        // Real switches park to RAM first. Only eviction, refused parking,
++        // explicit checkpoints and shutdown persist to disk.
++        if (dm.pos>other_match) {
++            // Both the selected native payload hash and the prefix must be
++            // checked again before mutating the live engine.
++            sfile::M5nSnapshot incoming;std::string why;bool mutated=false;
++            const double tr0=now_s();
++            const auto avail=sfile::available_host_ram_bytes();
++            const auto est=dm.bytes;
++            bool okay=(!avail || (avail>(512ull<<20) && est<avail-(512ull<<20))) &&
++                      disk_cache.load(dm,incoming,why);
++            if(okay) {
++                sfile::SnapshotPrefix actual{incoming.hdr,incoming.live,incoming.live_imgs};
++                const auto validated=sfile::match_prefix(actual,q.ids,req_img.spans,want_cvec,S.has_mtp());
++                okay=validated.pos==dm.pos && validated.kind==dm.kind;
++            }
++            park_live_ram(okay ? (uint64_t)incoming.memory_bytes() : 0);
++            if(okay) {
++                if(dm.kind==sfile::MatchKind::FullLive)
++                    okay=S.restore_snapshot(incoming,live,live_imgs,live_next,mutated,why);
++                else
++                    okay=S.restore_prefix_from_snapshot(incoming,dm.kind==sfile::MatchKind::BorrowTurn,
++                                                         live,live_imgs,live_next,mutated,why);
++            }
++            if(okay && live.size()==(size_t)dm.pos) {
++                start=(int)live.size();pin_back=dm.kind==sfile::MatchKind::BorrowPin;
++                std::fprintf(stderr,"strata-m5n: disk cache restored %d tokens (%.1f ms)\n",start,(now_s()-tr0)*1000);
++            } else {
++                // Failed candidate is not reused. The prompt is read from zero.
++                std::fprintf(stderr,"strata-m5n: disk cache restore skipped: %s\n",why.c_str());
++                S.reset();live.clear();live_imgs.clear();live_next=-1;
++            }
++        } else if (live_full_ok) {
+             start = (int) P_live;
+         } else if (live_turn_ok && !(rm.kind == sfile::RamSlotCache::MatchKind::FullLive && rm.match_pos > turn)) {
++            if (common < live.size()) park_live_ram();
+             if (!S.turn_restore(err, turn_redo ? q.ids[(size_t) turn] : -1)) { proto("ERR turn: %s", err.c_str()); return 1; }
+             live.resize((size_t) turn);
+             vision::trim_image_spans(live_imgs, turn);
+@@ -1790,7 +1890,7 @@ int main(int argc, char** argv) {
+             }
+         } else if (live_pin_ok) {
+             // Park full outgoing conversation BEFORE rewinding live to pin_pos (keeps sub-agents warm in RAM!)
+-            if (ram_cache.enabled() && common < live.size()) park_live_ram();
++            if (common < live.size()) park_live_ram();
+             S.invalidate_turn();
+             // the pin (generate.cpp:23535-23542: a sibling of the last query resumes at the pinned shared prefix): the tokens the
+             // session holds and this request's agree up to the snapshot and differ after it - its running state back, the
+@@ -3090,6 +3190,15 @@ int main(int argc, char** argv) {
+                   delta(totals.offloaded, dt0.offloaded));
+         } else proto("DONE %d %d %.1f %.1f %s %d %d %d", made, T0, prompt_ms, decode_ms, finish, accepted_n, drafted, start);
+         w11::end();
++        // Durability for a long-lived single conversation, without rewriting
++        // on every token/request. The synchronous snapshot belongs to idle time
++        // after DONE, not the measured decode. Set interval=0 for switch-only.
++        if (disk_interval>0 && !cancelled && !q.score &&
++            now_s()-last_disk_attempt>=(double)disk_interval) {
++            last_disk_attempt=now_s();
++            ram_cache.flush_auto();
++            save_live_disk();
++        }
+         // 0.3.0-beta.5.3 (E3-B53-2b): after DONE of a ckpt=0 warmup request, pre-capture W22 CUDA graphs at the
+         // active live pos_bucket (zero decode_ms/prompt_ms inflation, zero live state pollution, auto-deduplicated).
+         if (prewarm_w22_auto && q.ckpt == 0 && !cancelled && S.pos() >= 1) {
+diff --git a/engine/src/m5n/m5n_session_file.cpp b/engine/src/m5n/m5n_session_file.cpp
+index f2f90ea..5f871f1 100644
+--- a/engine/src/m5n/m5n_session_file.cpp
++++ b/engine/src/m5n/m5n_session_file.cpp
+@@ -1,5 +1,6 @@
+ // src/m5n/m5n_session_file.cpp - Formal 0.3.0 Balt (strata-m5n) M5NS v1 Disk Session File & RAM Cache.
+ #include "m5n_session_file.hpp"
++#include "m5n_cgroup_memory.hpp"
+ #include "m5n_alloc_env.hpp"
+ #include "m5n_ref.hpp"
+ #include "m5n_kv_tier2.hpp"
+@@ -816,7 +817,13 @@ uint64_t available_host_ram_bytes() noexcept {
+     uint64_t val = 0;
+     std::string unit;
+     while (f >> k >> val >> unit) {
+-        if (k == "MemAvailable:") return val * 1024ull;
++        if (k == "MemAvailable:") {
++            const auto cg = current_cgroup_memory();
++            const uint64_t host = val * 1024ull;
++            // 0 historically means unavailable, not exhausted; report 1 byte for
++            // known exhaustion so preflight/park refuses instead of skipping the check.
++            return cg.available ? std::max<uint64_t>(1, std::min(host, *cg.available)) : host;
++        }
+     }
+     return 0;
+ #endif
+@@ -834,7 +841,11 @@ uint64_t total_host_ram_bytes() noexcept {
+     uint64_t val = 0;
+     std::string unit;
+     while (f >> k >> val >> unit) {
+-        if (k == "MemTotal:") return val * 1024ull;
++        if (k == "MemTotal:") {
++            const auto cg = current_cgroup_memory();
++            const uint64_t host = val * 1024ull;
++            return cg.limit ? std::min(host, *cg.limit) : host;
++        }
+     }
+     return 0;
+ #endif
+@@ -1783,6 +1794,7 @@ RamSlotCache::PressureEvictReport RamSlotCache::evict_for_ram_pressure(uint64_t
+     const uint64_t deficit = target_avail_bytes - init_avail;
+     while (!auto_entries_.empty() && rep.freed_bytes < deficit) {
+         const size_t eb = auto_entries_.back().bytes;
++        notify_eviction(*auto_entries_.back().snap);
+         auto_bytes_ -= eb;
+         auto_entries_.pop_back();
+         ++evictions_;
+@@ -1840,7 +1852,11 @@ RamSlotCache::ParkReport RamSlotCache::insert_auto(M5nSnapshot&& snap, uint64_t
+         const auto& e = *it->snap;
+         if (e.cvec_on() == new_cvec && e.live.size() <= snap.live.size()) {
+             const size_t cp = vision::safe_common_prefix(e.live, e.live_imgs, snap.live, snap.live_imgs);
+-            if (cp == e.live.size()) {
++            const bool mtp = (e.hdr.flags | snap.hdr.flags) & (kFlagHasMtpLegacy | kFlagHasDmtp5);
++            const bool same_successor = !mtp || (e.live.size()==snap.live.size()
++                ? e.hdr.live_next==snap.hdr.live_next
++                : e.hdr.live_next>=0 && snap.live[e.live.size()]==e.hdr.live_next);
++            if (cp == e.live.size() && same_successor) {
+                 auto_bytes_ -= it->bytes;
+                 it = auto_entries_.erase(it);
+                 ++rep.superseded_dropped;
+@@ -1853,6 +1869,7 @@ RamSlotCache::ParkReport RamSlotCache::insert_auto(M5nSnapshot&& snap, uint64_t
+     // Strict LRU eviction (back of list = oldest) until slot count & byte budget both admit the new entry
+     while (!auto_entries_.empty() &&
+            (auto_entries_.size() >= cfg_.max_slots || (uint64_t) auto_bytes_ + (uint64_t) rep.snap_bytes > cfg_.budget_bytes)) {
++        notify_eviction(*auto_entries_.back().snap);
+         auto_bytes_ -= auto_entries_.back().bytes;
+         auto_entries_.pop_back();
+         ++evictions_;
+@@ -1872,6 +1889,50 @@ RamSlotCache::ParkReport RamSlotCache::insert_auto(M5nSnapshot&& snap, uint64_t
+     return rep;
+ }
+ 
++bool read_snapshot_prefix(const std::string& path, const M5nIdentity& expect,
++                          int64_t max_ctx, SnapshotPrefix& out, std::string& err) {
++#if defined(_WIN32)
++    (void)path; (void)expect; (void)max_ctx; (void)out;
++    return err = "automatic SSD conversation cache is Linux-only", false;
++#else
++    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) return err = "cannot open session prefix", false;
++    struct Close { int fd; ~Close(){ ::close(fd); } } closer{fd};
++    struct stat st{};
++    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1)
++        return err = "session prefix is not a unique regular file", false;
++    auto read = [&](void* p, size_t n) {
++        auto* b = static_cast<uint8_t*>(p);
++        while (n) {
++            const ssize_t nr = ::read(fd, b, n);
++            if (nr < 0 && errno == EINTR) continue;
++            if (nr <= 0) return false;
++            b += nr; n -= (size_t)nr;
++        }
++        return true;
++    };
++    SnapshotPrefix tmp;
++    if (!read(&tmp.hdr,kHeaderBytes) || !validate_header(tmp.hdr,expect,max_ctx,err))
++        return false;
++    if (tmp.hdr.payload_bytes > UINT64_MAX - kHeaderBytes - kTrailerBytes ||
++        (uint64_t)st.st_size != kHeaderBytes + tmp.hdr.payload_bytes + kTrailerBytes)
++        return err = "session prefix size mismatch", false;
++    try {
++        tmp.live.resize((size_t)tmp.hdr.pos);
++        std::vector<uint8_t> imgs(tmp.hdr.imgs_bytes);
++        if (!read(tmp.live.data(),tmp.live.size()*sizeof(int32_t)) ||
++            !read(imgs.data(),imgs.size()) ||
++            !decode_imgs(imgs.data(),imgs.size(),tmp.hdr.n_imgs,tmp.hdr.pos,tmp.imgs,err))
++            return false;
++        for (auto n : tmp.live)
++            if (n < 0 || (uint32_t)n >= tmp.hdr.n_vocab)
++                return err = "session prefix token out of range", false;
++        out = std::move(tmp);
++        return true;
++    } catch (const std::bad_alloc&) { return err = "session prefix allocation failed", false; }
++#endif
++}
++
+ RamSlotCache::Match RamSlotCache::find_best_match(const std::vector<int32_t>& prompt_ids,
+                                                   const std::vector<vision::ImageSpan>& prompt_imgs,
+                                                   bool cvec_on, bool has_mtp) const noexcept {
+diff --git a/engine/src/m5n/m5n_session_file.hpp b/engine/src/m5n/m5n_session_file.hpp
+index 4c39754..df2af69 100644
+--- a/engine/src/m5n/m5n_session_file.hpp
++++ b/engine/src/m5n/m5n_session_file.hpp
+@@ -282,6 +282,16 @@ bool read_snapshot_file(const std::string& path, const M5nIdentity& expect, int6
+                         M5nSnapshot& out, uint64_t& bytes_read, std::string& err,
+                         const ReadOptions& opts = {}, IoStatus* st = nullptr);
+ 
++// Lightweight, untrusted prefix metadata. Always validate the entire payload
++// with read_snapshot_file before using it to restore any state.
++struct SnapshotPrefix {
++    M5nHeader hdr{};
++    std::vector<int32_t> live;
++    std::vector<vision::ImageSpan> imgs;
++};
++bool read_snapshot_prefix(const std::string& path, const M5nIdentity& expect,
++                          int64_t max_ctx, SnapshotPrefix& out, std::string& err);
++
+ // ---- In-Engine RAM-Slot Conversation Cache (GH #26: 0-SSD sub-agent switching) ----
+ class RamSlotCache {
+ public:
+@@ -314,7 +324,14 @@ public:
+         int64_t   match_pos = 0;
+     };
+ 
++    using EvictionSink = std::function<void(const M5nSnapshot&)>;
+     void configure(const Config& cfg) { cfg_ = cfg; }
++    void set_eviction_sink(EvictionSink sink) { eviction_sink_ = std::move(sink); }
++    // Oldest first: the most recent entry is written last if disk capacity is tight.
++    void flush_auto() const noexcept {
++        for (auto it=auto_entries_.rbegin(); it!=auto_entries_.rend(); ++it)
++            notify_eviction(*it->snap);
++    }
+     const Config& config() const noexcept { return cfg_; }
+     bool enabled() const noexcept { return cfg_.budget_bytes > 0 && cfg_.max_slots > 0; }
+ 
+@@ -376,6 +393,11 @@ private:
+         std::shared_ptr<M5nSnapshot> snap;
+         size_t                       bytes = 0;
+     };
++    void notify_eviction(const M5nSnapshot& snap) const noexcept {
++        // Disk errors must never prevent reclaiming RAM.
++        if (eviction_sink_) try { eviction_sink_(snap); } catch (...) {}
++    }
++    EvictionSink eviction_sink_;
+     Config cfg_{};
+     std::list<Entry> auto_entries_;   // front = most recently used, back = least recently used (strict LRU)
+     size_t           auto_bytes_ = 0;
+diff --git a/engine/tests/m5n/m5n_cgroup_memory_test.cpp b/engine/tests/m5n/m5n_cgroup_memory_test.cpp
+new file mode 100644
+index 0000000..b44fb11
+--- /dev/null
++++ b/engine/tests/m5n/m5n_cgroup_memory_test.cpp
+@@ -0,0 +1,29 @@
++#include "m5n_cgroup_memory.hpp"
++#include <cassert>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <unistd.h>
++using namespace strata::m5n::sfile;
++int main() {
++    const auto root = std::filesystem::temp_directory_path()/("m5n-cgroup-test-"+std::to_string(getpid()));
++    std::filesystem::create_directories(root/"parent"/"child");
++    auto write=[] (const auto& path, const auto& content) { std::ofstream f(path); f<<content; };
++    write(root/"memory.max", "max");
++    write(root/"parent"/"memory.max", "1000");
++    write(root/"parent"/"memory.current", "950");
++    write(root/"parent"/"memory.stat", "file 200\nshmem 100\ninactive_file 50\n");
++    write(root/"parent"/"child"/"memory.max", "900");
++    write(root/"parent"/"child"/"memory.current", "700");
++    write(root/"parent"/"child"/"memory.stat", "inactive_file 30\n");
++    const auto c = cgroup_memory_v2(root,"parent/child");
++    assert(c.limit && *c.limit == 900);
++    assert(c.available && *c.available == 150);
++    write(root/"parent"/"memory.current","1200");
++    const auto d = cgroup_memory_v2(root,"parent/child");
++    assert(d.available && *d.available == 0);
++    assert(!cgroup_memory_v2(root,"../outside").limit);
++    assert(cgroup_available(100,95,{200,180,50,true,true,true}) == 25);
++    std::filesystem::remove_all(root);
++    std::cout<<"cgroup memory tests passed\n";
++}
+diff --git a/engine/tests/m5n/m5n_disk_cache_test.cpp b/engine/tests/m5n/m5n_disk_cache_test.cpp
+new file mode 100644
+index 0000000..dcb2b53
+--- /dev/null
++++ b/engine/tests/m5n/m5n_disk_cache_test.cpp
+@@ -0,0 +1,106 @@
++#include "m5n_disk_cache.hpp"
++#include <cassert>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <unistd.h>
++using namespace strata::m5n::sfile;
++static M5nIdentity identity() {
++    M5nIdentity id;
++    id.model_sig=123;id.config_sig=456;id.n_block=1;id.n_gdp_blocks=1;
++    id.n_vocab=65536;id.n_embd=4;id.gdp_s_bytes=4;id.gdp_conv_bytes=2;
++    return id;
++}
++static M5nSnapshot snapshot(std::vector<int32_t> tokens) {
++    M5nSnapshot s;auto& h=s.hdr;auto id=identity();
++    h.model_sig=id.model_sig;h.config_sig=id.config_sig;h.n_block=id.n_block;
++    h.n_gdp_blocks=id.n_gdp_blocks;h.n_vocab=id.n_vocab;h.n_embd=id.n_embd;
++    h.gdp_s_bytes=id.gdp_s_bytes;h.gdp_conv_bytes=id.gdp_conv_bytes;
++    h.pos=tokens.size();s.live=std::move(tokens);
++    s.gdp_s={11,22,33,44};s.gdp_conv={55,66};
++    return s;
++}
++int main() {
++    const auto root=std::filesystem::temp_directory_path()/("m5n-disk-cache-test-"+std::to_string(getpid()));
++    std::string e;
++    {
++        DiskCache c;assert(c.open(root.string(),identity(),256,4096,0,1,e));
++        DiskCache locked;assert(!locked.open(root.string(),identity(),256,4096,0,1,e));
++        auto a=snapshot({1,2,3});assert(c.store(a,false,e));assert(c.count()==1);
++        assert(c.store(a,false,e) && c.count()==1);
++        auto b=snapshot({1,2,3,4});assert(c.store(b,false,e));assert(c.count()==1);
++        auto fork=snapshot({1,2,5});assert(c.store(fork,false,e));assert(c.count()==2);
++        auto f=c.find({1,2,3,4,6},{},false,false);assert(f.pos==4 && f.kind==MatchKind::FullLive);
++        assert(c.find({1,2,3,5},{},false,false).pos==0);
++        M5nSnapshot restored;assert(c.load(f,restored,e) && restored.live==b.live);
++        // Corrupt a payload byte, keep the header/prefix valid: load must refuse.
++        std::fstream corrupt(f.path,std::ios::in|std::ios::out|std::ios::binary);
++        corrupt.seekp(kHeaderBytes+b.live.size()*sizeof(int32_t));
++        corrupt.put('x');corrupt.close();
++        assert(c.find({1,2,3,4,6},{},false,false).pos==4);
++        assert(!c.load(f,restored,e));
++        assert(c.find({1,2,3,4,6},{},false,false).pos==0);
++        assert(c.needs_save(b.live,b.live_imgs,b.cvec_on(),b.hdr.live_next,false));
++        assert(c.store(b,false,e));
++        auto valid=c.find({1,2,3,4,6},{},false,false);
++        assert(valid.pos==4 && c.load(valid,restored,e) && restored.live==b.live);
++    }
++    {
++        DiskCache c;assert(c.open(root.string(),identity(),256,4096,0,1,e));
++        assert(c.find({1,2,5,9},{},false,false).pos==3);
++    }
++    {
++        DiskCache c;auto id=identity();id.model_sig=999;assert(c.open(root.string(),id,256,4096,0,1,e));
++        assert(c.find({1,2,5,9},{},false,false).pos==0);
++    }
++    // Wrong MTP successor and mismatched image key cannot reuse full state.
++    SnapshotPrefix p; p.hdr.pos=3;p.hdr.mtp_pos=3;p.hdr.live_next=7;p.live={1,2,3};
++    assert(match_prefix(p,{1,2,3,8},{},false,true).pos==0);
++    assert(match_prefix(p,{1,2,3,7},{},false,true).pos==3);
++    p.imgs={{1,1,1,1,1,"img-a"}};
++    assert(match_prefix(p,{1,2,3,7},{{1,1,1,1,1,"img-b"}},false,true).pos==0);
++    assert(match_prefix(p,{1,2,3,7},{{1,1,1,1,1,"img-a"}},false,true).pos==3);
++    // Three tiers: switching A -> B -> C parks A and B with zero SSD writes.
++    // D forces eviction of the oldest RAM entry. A can then be restored from disk.
++    const auto tier_root=root/"tier";
++    {
++        DiskCache c;assert(c.open(tier_root.string(),identity(),256,4096,0,1,e));
++        RamSlotCache r;
++        RamSlotCache::Config cfg;
++        cfg.max_slots=2;cfg.budget_bytes=65536;cfg.min_tokens=1;cfg.min_free_ram_bytes=0;
++        r.configure(cfg);
++        size_t writes=0;
++        r.set_eviction_sink([&](const M5nSnapshot& ss){
++            std::string why;
++            if(c.needs_save(ss.live,ss.live_imgs,ss.cvec_on(),ss.hdr.live_next,false)) {
++                assert(c.store(ss,false,why));++writes;
++            }
++        });
++        assert(r.insert_auto(snapshot({10,11}),1<<20).parked);
++        assert(r.insert_auto(snapshot({20,21}),1<<20).parked);
++        assert(writes==0 && c.count()==0);
++        auto rm=r.find_best_match({20,21,22},{},false,false);M5nSnapshot in;
++        assert(rm.kind==RamSlotCache::MatchKind::FullLive && r.take_auto(rm.entry_id,in));
++        assert(writes==0 && r.count()==1);
++        assert(r.insert_auto(std::move(in),1<<20).parked);
++        assert(r.insert_auto(snapshot({30,31}),1<<20).parked);
++        assert(writes==1 && r.count()==2 && c.find({10,11,12},{},false,false).pos==2);
++        assert(r.insert_auto(snapshot({20,21,22}),1<<20).superseded_dropped==1);
++        assert(writes==1);
++        // Reclaim under pressure and flush non-evicted entries at a checkpoint/shutdown.
++        auto ev=r.evict_for_ram_pressure(1001,1000);assert(ev.evicted_count==1 && writes==2);
++        r.flush_auto();assert(writes==3);r.flush_auto();assert(writes==3);
++        // A failed disk sink must never block RAM eviction.
++        r.set_eviction_sink([](const M5nSnapshot&){throw 1;});
++        assert(r.insert_auto(snapshot({40,41}),1<<20).parked);
++        assert(r.insert_auto(snapshot({50,51}),1<<20).parked);
++        assert(r.count()==2);
++    }
++    {
++        DiskCache c;assert(c.open(tier_root.string(),identity(),256,4096,0,1,e));
++        M5nSnapshot in;auto match=c.find({20,21,22,23},{},false,false);
++        assert(match.pos==3 && c.load(match,in,e) && in.live==std::vector<int32_t>({20,21,22}));
++    }
++    std::filesystem::remove_all(root);
++    std::cout<<"disk cache test passed\n";
++}

@@ -2,10 +2,10 @@ name: Build pinned Sync-Strata Balt v2 runtime
 on:
   workflow_dispatch:
   push:
-    branches: [feat/balt-resident-stage]
+    branches: [feat/balt-resident-stage, feat/balt-031-stage]
     paths:
       - .github/workflows/build-strata-balt.yml
-      - manifests/platform/services/llm-gateway/llama-cpp/strata-balt-v2/Dockerfile
+      - manifests/platform/services/llm-gateway/llama-cpp/strata-balt-v2/**
 permissions:
   contents: read
   packages: write

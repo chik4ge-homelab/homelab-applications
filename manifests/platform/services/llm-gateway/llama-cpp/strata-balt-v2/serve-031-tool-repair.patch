@@ -1,0 +1,77 @@
+--- a/serve/mistral5_dialect.py
++++ b/serve/mistral5_dialect.py
+@@ -325,6 +325,53 @@
+ _MAX_TAG = max(len(t) for ts in _TAGS.values() for t in ts)
+ 
+ 
++def _repair_extra_array_brace(raw: str):
++    """Repair exactly one unambiguous extra closing brace between array objects.
++    Do not guess if the owning object itself is an array item, or if the
++    corrected complete argument is not valid JSON. Malformed tool calls must
++    not send partially committed SSE arguments.
++    """
++    if len(raw) > 4 * 1024 * 1024:
++        return None
++    stack = []
++    in_string = escaped = False
++    candidates = []
++    for i, ch in enumerate(raw):
++        if in_string:
++            if escaped:
++                escaped = False
++            elif ch == "\\":
++                escaped = True
++            elif ch == '"':
++                in_string = False
++            continue
++        if ch == '"':
++            in_string = True
++        elif ch in "[{":
++            stack.append(ch)
++        elif ch in "]}":
++            want = "[" if ch == "]" else "{"
++            if stack and stack[-1] == want:
++                stack.pop()
++                continue
++            if (ch == "}" and len(stack) >= 2 and stack[-2:] == ["{", "["]
++                    and (len(stack) < 3 or stack[-3] != "[")
++                    and raw[:i].rstrip().endswith("}")):
++                tail = raw[i+1:i+132]
++                if re.match(r"^[ \t\r\n]{0,64},[ \t\r\n]{0,64}\{", tail):
++                    candidates.append(i)
++                    continue
++            return None
++    if len(candidates) != 1 or stack or in_string:
++        return None
++    i = candidates[0]
++    try:
++        value = json.loads(raw[:i] + raw[i+1:])
++    except ValueError:
++        return None
++    return value if isinstance(value, dict) else None
++
++
+ class Mistral5Dialect:
+     """Stateful: one per reply.  feed_channels() reads text (a marker split across deltas is held back until it is whole); feed_token() reads
+     tokens, where only a control token is a marker (an ordinary token that spells `[TOOL_CALLS]` stays text, as in vLLM's Mistral parser)."""
+@@ -433,7 +480,8 @@
+         try:
+             obj, end = json.JSONDecoder().raw_decode(raw)
+         except ValueError:
+-            obj, end = None, 0
++            obj = _repair_extra_array_brace(raw)
++            end = len(raw) if obj is not None else 0
+         if self.name and isinstance(obj, dict):
+             self.calls += 1
+             out.append(("content", _safe_json_call(self.name, obj)))
+@@ -563,8 +611,8 @@
+                         self._reset_m5_stream()
+                     else:
+                         out.extend(super().feed(chunk))
+-            if not final:
+-                self._stream_args(out)
++            # Complete frames are passed to JsonOutputParser, which emits tool
++            # events from validated JSON for both streaming and buffered requests.
+             return out
+ 
+         def feed(self, delta: str):
