@@ -1,4 +1,53 @@
-# Strata C2-Lite inference
+# Resident Mistral 5 Nano inference
+
+The existing `llama-cpp` Deployment and `llama-cpp-api` Service continue to
+serve the canonical model ID `Mistral 5 Nano`, with the separate on-demand
+desktop backend `Mistral 5 Nano Fast` unchanged. The resident engine is
+Sync-Strata 0.3.1 Balt v2 M (FITQ2), built from pinned native engine source
+by `.github/workflows/build-strata-balt.yml` and deployed by immutable OCI
+digest. Model weights and the vision companion remain on the existing
+read-only model PVC. The model uses MTP (5 tokens), FP8 K/V and a 262,144-token
+context. Reasoning effort low/high/max is supported; none is rejected.
+
+## Live, RAM, and persistent K/V
+
+The live state is on VRAM/host K/V; up to four parked conversations share a
+2 GiB RAM budget and a 768 MiB minimum-free admission floor, with cgroup-aware
+host-memory accounting. Under memory pressure or LRU capacity eviction the
+engine attempts to persist the parked snapshot to its separate owner-only
+`/fitq-local-cache` directory. Failed persistence does not prevent RAM
+reclamation. Refused RAM parking can fall directly to disk subject to memory
+and disk admission. Parked and live states are also flushed on graceful QUIT
+and after a completed request if at least 900 seconds have elapsed since the
+previous checkpoint attempt. There is no per-request eager disk write for a
+RAM hit. A crash can lose the recent unsaved cache, not the chat transcript.
+
+Native M5NS snapshots are capped at 4 GiB, with at least 14 GiB free on
+the node filesystem, and a minimum 1024 tokens. They are bound to model and
+configuration identity, exact token/image prefix and MTP successor, and the
+payload hash is verified before use. Atomic publication precedes retirement
+of superseded prefixes; distinct forks remain separate. The existing local
+PVC is reused with a different subPath (`llm-gateway/fitq-m5ns`); both legacy
+C2 directories are preserved and are not read by this engine. No Ceph
+conversation snapshots are used.
+
+`E1_B9_SPILL_STAGE=1` enables the upstream lossless grouped host-K/V
+staging path for long prefill; this is not hierarchical index approximation.
+The 32 GiB Pod limit and GPU allocation remain unchanged.
+
+Operational checks: verify /health with the existing API credential, actual
+chat and SSE tool call through LiteLLM, /metrics/prometheus, Pod Ready,
+memory.events OOM counts, node filesystem available space, and stderr
+`conversation cache: parked/restored`, `disk cache spilled/saved/restored`.
+Use same-context cold (uncached) and resumed measurements; a first restore
+can have cold model pages and slower decode. Revert the resident deployment
+commit to return to the preceding Balt image and config without deleting
+model or cache PVCs. The legacy C2 notes below are retained for a separate
+rollback to that engine.
+
+---
+
+## Historical Strata C2-Lite inference (not current runtime)
 
 `llama-cpp` and the internal `llama-cpp-api` Service keep their existing names
 for routing compatibility. The current engine is Strata C2-Lite, pinned in
