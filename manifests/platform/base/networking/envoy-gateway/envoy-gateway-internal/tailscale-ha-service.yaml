@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: envoy-gateway-internal-ha
+  namespace: envoy-gateway
+  annotations:
+    tailscale.com/proxy-group: ts-proxies-ingress
+    tailscale.com/hostname: envoy-gateway-internal-ha
+spec:
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  selector:
+    app.kubernetes.io/component: proxy
+    app.kubernetes.io/managed-by: envoy-gateway
+    app.kubernetes.io/name: envoy
+    gateway.envoyproxy.io/owning-gateway-name: envoy-gateway-internal
+    gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway
+  ports:
+    - name: https-443
+      port: 443
+      protocol: TCP
+      targetPort: 10443

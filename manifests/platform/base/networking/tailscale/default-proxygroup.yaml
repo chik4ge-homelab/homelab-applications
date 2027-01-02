@@ -1,7 +1,33 @@
 apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: ts-proxies-ingress-ha
+spec:
+  statefulSet:
+    pod:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  tailscale.com/parent-resource: ts-proxies-ingress
+                  tailscale.com/parent-resource-type: proxygroup
+              topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: chik4ge.me/node-tier
+                    operator: NotIn
+                    values:
+                      - small
+---
+apiVersion: tailscale.com/v1alpha1
 kind: ProxyGroup
 metadata:
   name: ts-proxies-ingress
 spec:
   type: ingress
   replicas: 2
+  proxyClass: ts-proxies-ingress-ha
