@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - deployment.yaml
+  - pdb.yaml
   - service.yaml
   - externalsecret.yaml
   - immich-ml-adapter-externalsecret.yaml
