@@ -7,6 +7,18 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
+      envoyDeployment:
+        replicas: 2
+        pod:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      gateway.envoyproxy.io/owning-gateway-name: envoy-gateway-internal
+                      gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway
+                      app.kubernetes.io/component: proxy
+                  topologyKey: kubernetes.io/hostname
       envoyService:
         name: envoy-gateway-internal
         type: LoadBalancer
