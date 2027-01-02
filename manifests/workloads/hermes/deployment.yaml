@@ -16,7 +16,7 @@ spec:
       annotations:
         checksum/hermes-config: "ba1c675a92c5bff7d06f2d52fccffcc07546a9e6a7b10c396ef255fb602f1c0f"
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
-        config.chik4ge.me/pi-session-affinity: "v2"
+        config.chik4ge.me/pi-session-affinity: "v3"
       labels:
         app.kubernetes.io/name: pi-discord-agent
     spec:
@@ -93,6 +93,9 @@ spec:
               changed = true;
             }
           }
+          const countBefore = provider.models.length;
+          provider.models = provider.models.filter(model => !["c2-lite", "qwen4-35b-a3b-gsq-rco-iq3_xxs"].includes(model.id));
+          if (provider.models.length !== countBefore) changed = true;
           if (changed) {
             const next = modelsPath + ".tmp";
             fs.writeFileSync(next, JSON.stringify(models, null, 2) + "\n", { mode: 0o600 });
