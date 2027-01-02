@@ -34,7 +34,7 @@ spec:
           effect: PreferNoSchedule
       initContainers:
         - name: verify-balt-v2-model
-          image: ghcr.io/chik4ge-homelab/strata-balt-v2@sha256:a6c2f2e21639a4bb68bf3163423d2b48d44c592296e3746d329da1b6c9687080
+          image: ghcr.io/chik4ge-homelab/strata-balt-v2@sha256:a2b480dd5675733ef4dcb50de4c4cef6d9b842528eb86d4359db097d0e9d525a
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -45,6 +45,15 @@ spec:
               test -s /models/balt-v2-shared/balt-m-vision-vocab-stub.gguf
               cp /models/balt-v2-shared/tokenizer/* /tokenizer/
               cp /etc/balt/chat_template.jinja /tokenizer/chat_template.jinja
+              umask 077
+              # Dedicated FITQ directory. Never touch either existing C2 cache.
+              root=/local-spill/llm-gateway
+              dst="$root/fitq-m5ns"
+              test -d "$root"
+              test ! -L "$root"
+              test ! -L "$dst"
+              mkdir -p "$dst"
+              chmod 0700 "$dst"
           resources:
             requests:
               cpu: 100m
@@ -66,9 +75,11 @@ spec:
             - name: balt-run
               mountPath: /etc/balt
               readOnly: true
+            - name: balt-local-spill
+              mountPath: /local-spill
       containers:
         - name: strata-balt-v2
-          image: ghcr.io/chik4ge-homelab/strata-balt-v2@sha256:a6c2f2e21639a4bb68bf3163423d2b48d44c592296e3746d329da1b6c9687080
+          image: ghcr.io/chik4ge-homelab/strata-balt-v2@sha256:a2b480dd5675733ef4dcb50de4c4cef6d9b842528eb86d4359db097d0e9d525a
           imagePullPolicy: IfNotPresent
           args:
             - --engine
@@ -104,6 +115,9 @@ spec:
             - name: balt-tokenizer
               mountPath: /tokenizer
               readOnly: true
+            - name: balt-local-spill
+              mountPath: /fitq-local-cache
+              subPath: llm-gateway/fitq-m5ns
           resources:
             requests:
               cpu: "2"
@@ -140,6 +154,9 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 6
       volumes:
+        - name: balt-local-spill
+          persistentVolumeClaim:
+            claimName: c2-lite-local-cache
         - name: balt-models
           persistentVolumeClaim:
             claimName: balt-v2-model-cache
